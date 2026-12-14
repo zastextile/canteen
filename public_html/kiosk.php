@@ -22,11 +22,55 @@
 //  depends on stays exactly as it is. Deleting this page and kiosk_api.php
 //  leaves the canteen as it is today.
 // ============================================================================
+// ---------------------------------------------------------------------------
+//  The counter stays signed in until somebody presses Sign out.
+//
+//  PHP's defaults sign the cashier out twice over, and neither suits a counter
+//  PC that is switched on in the morning and used in bursts all day:
+//
+//    * the session cookie is a browser-session cookie, so closing the kiosk
+//      browser (or rebooting the PC) throws it away;
+//    * the session itself is dropped after session.gc_maxlifetime of no
+//      requests — 24 minutes on this server, i.e. one quiet spell between
+//      rushes.
+//
+//  Both are lifted here to 30 days. These values only take effect when they are
+//  set BEFORE session_start(), and it is lib.php that starts the session, so
+//  they have to come above the require. The same two lines are at the top of
+//  kiosk_api.php: between them they cover every request the counter makes, and
+//  no other screen in the canteen is affected — the rest of the app keeps PHP's
+//  normal, shorter session exactly as it is today.
+// ---------------------------------------------------------------------------
+const KIOSK_STAY = 2592000;                               // 30 days, in seconds
+ini_set('session.gc_maxlifetime', (string)KIOSK_STAY);    // idle, server side
+ini_set('session.cookie_lifetime', (string)KIOSK_STAY);   // survives a close
+
 require_once __DIR__ . '/lib.php';
 
 $me = current_user();
 $ok = $me && in_array($me['role'], ['sales','admin','accounts'], true);
 $sup = $me && in_array($me['role'], ['admin','accounts'], true);   // may cancel / refund
+
+// The cookie that is already in the browser was made by api.php?a=login, which
+// runs with PHP's own short cookie_lifetime, so it is still a browser-session
+// cookie however long this page's session now lasts. Re-sending it on every
+// load is what actually makes it outlive a close, and it slides the 30 days
+// forward each time the counter is used.
+if ($ok && !headers_sent()) {
+  setcookie(session_name(), session_id(), [
+    'expires'  => time() + KIOSK_STAY,
+    'path'     => '/',
+    'httponly' => true,
+    'samesite' => 'Lax',
+    'secure'   => isset($_SERVER['HTTPS']),
+  ]);
+}
+
+// PHP skips writing a session back when nothing in it changed (lazy_write), and
+// with no write neither the Redis key's expiry nor the session file's timestamp
+// moves — so an untouched session still ages out on the old 24-minute clock.
+// One value that always changes is enough to keep it alive.
+if (session_status() === PHP_SESSION_ACTIVE) $_SESSION['kiosk_seen'] = time();
 ?><!DOCTYPE html>
 <html lang="en">
 <head>
@@ -601,6 +645,15 @@ window.doRefund = async function (id) {
   try { await kapi('kiosk_refund', { id: id, amount: a, reason: r }); toast('Refunded ' + money(a)); closeSheet() }
   catch (e) {} finally { busy(false) }
 };
+
+// Keep-alive. A session only stays alive while requests keep arriving, and a
+// quiet counter sends none at all — so one small request every ten minutes
+// keeps it awake. Ten minutes is well inside the shortest window PHP uses, the
+// reply is thrown away, and a failure is ignored: it exists only to be a
+// request. This is what stops the cashier being signed out over a slow morning.
+setInterval(function () {
+  fetch('kiosk_api.php?a=kiosk_ping', { cache: 'no-store' }).catch(function () {});
+}, 600000);
 
 // ---------------------------------------------------------------------------
 boot().then(loadMenu).then(function () { reset() });

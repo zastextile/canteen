@@ -17,16 +17,39 @@
 //  signs in — their card is checked with ZAS on every single tap.
 // ============================================================================
 
+// The counter stays signed in until somebody presses Sign out. These two lines
+// are the same ones at the top of kiosk.php, and the note there explains them;
+// they are repeated rather than shared so that neither file depends on the
+// other being uploaded. They must come before lib.php, which starts the
+// session, and they apply to kiosk requests only — no other screen is affected.
+const KIOSK_STAY = 2592000;                               // 30 days, in seconds
+ini_set('session.gc_maxlifetime', (string)KIOSK_STAY);
+ini_set('session.cookie_lifetime', (string)KIOSK_STAY);
+
 require_once __DIR__ . '/zas_link.php';     // which requires lib.php
 
+// Always change one value, so the session is written back on every counter
+// request and its expiry keeps moving (see the note in kiosk.php). This has to
+// happen before the session_write_close() below, which is what saves it.
+if (session_status() === PHP_SESSION_ACTIVE) $_SESSION['kiosk_seen'] = time();
+
 $a = $_GET['a'] ?? '';
-$READ = ['kiosk_menu', 'kiosk_orders'];
+$READ = ['kiosk_menu', 'kiosk_orders', 'kiosk_ping'];
 if (!in_array($a, $READ, true)) check_csrf();
 // Read-only calls never write to the session, so the session lock is let go
 // early and the counter's polling cannot serialize behind itself.
 if (in_array($a, $READ, true) && !empty($_SESSION['csrf'])) session_write_close();
 
 switch ($a) {
+
+// ---------------------------------------------------------------------------
+//  Keep-alive. The counter calls this every ten minutes. It does nothing and
+//  says nothing; being a request is the whole point, because that is what keeps
+//  the cashier's session from ageing out while the counter is quiet.
+// ---------------------------------------------------------------------------
+case 'kiosk_ping': {
+  json_out(['ok' => true, 'signed_in' => (bool)current_user()]);
+}
 
 // ---------------------------------------------------------------------------
 //  The dish buttons: everything on the menu, with what the sales kitchen has
