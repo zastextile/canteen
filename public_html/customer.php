@@ -105,8 +105,13 @@ x.beginPath();x.arc(s.x*W,s.y*H,s.r,0,6.28);x.fill()});x.globalAlpha=1;requestAn
 })();
 
 var PHOTOS={};
+// How well each dish sells, so the menu can lead with what people actually
+// buy. Comes from extras_api.php rather than api.php, which is left untouched.
+// If it cannot be fetched the menu simply keeps its old order.
+var SOLD={};
 async function loadMenu(){var j=await api('customer_menu');MENU=j.rows;COMPS=j.comps||[];BAL=+j.balance;
   try{PHOTOS=(await api('dish_photo_list')).photos||{}}catch(e){PHOTOS={}}
+  try{var p=await fetch('extras_api.php?a=pop');var pj=await p.json();SOLD=(pj&&pj.ok&&pj.sold)||{}}catch(e){SOLD={}}
   Object.keys(CARTC).forEach(function(id){var c=compFor(id);if(!c)delete CARTC[id];else if(CARTC[id]>+c.remaining)CARTC[id]=+c.remaining});
   updateBadge();return j}
 function dishArt(m){var p=PHOTOS[String(m.id)];
@@ -148,7 +153,16 @@ async function menuTab(){
     h+='</div>';
   }
   h+='<div class="cats">'+cats.map(function(c){return '<button class="'+(c===CAT?'on':'')+'" onclick="setCat(\''+esc(c)+'\')">'+esc(c)+'</button>'}).join('')+'</div><div class="grid">';
-  MENU.filter(function(m){return CAT==='All'||m.category===CAT}).forEach(function(m){
+  // What sells best comes first; anything out of stock drops to the very end,
+  // where it stays visible but dimmed, so a customer can still see the dish
+  // exists without it getting in the way of what they can order now.
+  MENU.filter(function(m){return CAT==='All'||m.category===CAT}).slice().sort(function(a,b){
+    var ao=+a.stock<=0?1:0, bo=+b.stock<=0?1:0;       // 1 = out, sorts last
+    if(ao!==bo)return ao-bo;
+    var as=+SOLD[String(a.id)]||0, bs=+SOLD[String(b.id)]||0;
+    if(as!==bs)return bs-as;                           // more sold, higher up
+    return String(a.name).localeCompare(String(b.name));
+  }).forEach(function(m){
     var out=+m.stock<=0;
     h+='<div class="mi'+(out?' out':'')+'" data-tilt>'+dishArt(m)+
       '<div class="nm">'+esc(m.name)+'</div><div class="ur urdu">'+esc(m.name_urdu||'')+'</div>'+

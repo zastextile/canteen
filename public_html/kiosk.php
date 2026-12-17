@@ -156,6 +156,14 @@ button{font-family:inherit;cursor:pointer}
 .tap .hint{margin-top:18px;min-height:22px;font-size:14px;color:#FF8080;font-weight:500}
 
 .person{padding:16px 20px;border-bottom:1px solid rgba(255,255,255,.07)}
+.person .phead{display:flex;gap:14px;align-items:center}
+.person .pwho{min-width:0;flex:1}
+/* The face. Fixed size so the panel never jumps between a worker who has a
+   photo and one who does not; the initials sit in the same circle. */
+.person .face{width:64px;height:80px;flex:none;border-radius:12px;overflow:hidden;
+  background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.12);
+  display:grid;place-items:center;font-size:24px;font-weight:700;color:#8A93A6}
+.person .face img{width:100%;height:100%;object-fit:cover;display:block}
 .person .nm{font-size:23px;font-weight:700;line-height:1.3}
 .person .meta{color:#8A93A6;font-size:13px;margin-top:3px}
 .person .lim{margin-top:13px;font-size:14px;display:flex;justify-content:space-between;align-items:baseline}
@@ -287,8 +295,15 @@ document.getElementById('si').addEventListener('submit', async function (ev) {
     <!-- card accepted -->
     <div id="live" hidden style="display:flex;flex-direction:column;min-height:0;flex:1">
       <div class="person">
-        <div class="nm" id="pnm"></div>
-        <div class="meta" id="pmeta"></div>
+        <div class="phead">
+          <!-- The worker's face, off this server's disk. Initials until it
+               loads, and initials for good if there is no photo. -->
+          <div class="face" id="pface"><span id="pini"></span></div>
+          <div class="pwho">
+            <div class="nm" id="pnm"></div>
+            <div class="meta" id="pmeta"></div>
+          </div>
+        </div>
         <div class="lim"><span>Left this week</span><b id="plim"></b></div>
         <div class="track"><i id="pbar"></i></div>
       </div>
@@ -483,6 +498,34 @@ window.step = function (id, by) {
 };
 window.clearAll = function () { CART = []; sfx.tick(); resetIdle(); paint() };
 
+// The worker's face. Initials go in first so the panel is never empty, then
+// the picture replaces them if there is one. Drawn only when the person
+// changes, so re-painting the cart on every tap of a dish does not reload it.
+var FACEFOR = null;
+function paintFace() {
+  var box = document.getElementById('pface');
+  if (!box || !PERSON) return;
+  if (FACEFOR === PERSON.employee_id) return;
+  FACEFOR = PERSON.employee_id;
+
+  var ini = (PERSON.name || '?').trim().split(/\s+/).slice(0, 2)
+              .map(function (w) { return w.charAt(0) }).join('').toUpperCase() || '?';
+  box.innerHTML = '<span>' + esc(ini) + '</span>';
+  if (!PERSON.face) return;
+
+  var im = new Image(), want = PERSON.employee_id;
+  im.alt = '';
+  // Only swap the initials out once the picture has actually arrived, and
+  // leave them alone if it fails, so a missing face never shows a broken icon.
+  // The person is captured by value: by the time a slow picture lands the
+  // screen may have gone back to "Tap your card" and PERSON be nothing at all,
+  // or the next customer may already be standing there.
+  im.onload = function () {
+    if (FACEFOR === want && PERSON && PERSON.employee_id === want) { box.innerHTML = ''; box.appendChild(im) }
+  };
+  im.src = PERSON.face;
+}
+
 function cartTotal() { return CART.reduce(function (s, c) { return s + c.price * c.qty }, 0) }
 
 function paint() {
@@ -493,6 +536,7 @@ function paint() {
   document.getElementById('pnm').textContent = PERSON.name;
   document.getElementById('pmeta').textContent =
     [PERSON.code ? 'Code ' + PERSON.code : '', PERSON.department || ''].filter(Boolean).join(' · ');
+  paintFace();
 
   var total = cartTotal(), left = +PERSON.remaining - total, limit = +PERSON.limit || 1;
   var lb = document.getElementById('plim');
@@ -658,6 +702,28 @@ window.doRefund = async function (id) {
 setInterval(function () {
   fetch('kiosk_api.php?a=kiosk_ping', { cache: 'no-store' }).catch(function () {});
 }, 600000);
+
+// Warm the faces. Quietly, a batch at a time, after the screen is up — so the
+// very first tap of the day already has a picture instead of fetching one.
+// Does nothing at all until ZAS_PHOTO_URL is set, and nothing once everybody is
+// cached. Never blocks the counter: it is fire-and-forget.
+//
+// Deliberately unhurried. Each batch asks ZAS for up to 25 faces and holds a
+// PHP worker while it waits, and taking an order must always come first — so
+// the gap is five seconds, nothing is asked for while the screen is in the
+// background or the till is busy with somebody, and one failure ends it rather
+// than retrying into a wall. A few hundred workers are cached within the hour
+// either way, and any face still missing is simply fetched on that first tap.
+(function warmFaces(tries) {
+  if (tries > 40) return;                     // ~1000 workers, then leave it for today
+  setTimeout(function () {
+    if (document.hidden || PERSON) { warmFaces(tries); return }   // not while serving
+    fetch('kiosk_api.php?a=kiosk_face_warm', { cache: 'no-store' })
+      .then(function (r) { return r.json() })
+      .then(function (j) { if (j && j.ok && !j.done && !j.off) warmFaces(tries + 1) })
+      .catch(function () {});
+  }, tries === 0 ? 8000 : 5000);
+})(0);
 
 // ---------------------------------------------------------------------------
 boot().then(loadMenu).then(function () { reset() });

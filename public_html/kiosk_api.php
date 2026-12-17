@@ -34,7 +34,7 @@ require_once __DIR__ . '/zas_link.php';     // which requires lib.php
 if (session_status() === PHP_SESSION_ACTIVE) $_SESSION['kiosk_seen'] = time();
 
 $a = $_GET['a'] ?? '';
-$READ = ['kiosk_menu', 'kiosk_orders', 'kiosk_ping'];
+$READ = ['kiosk_menu', 'kiosk_orders', 'kiosk_ping', 'kiosk_face', 'kiosk_face_warm'];
 if (!in_array($a, $READ, true)) check_csrf();
 // Read-only calls never write to the session, so the session lock is let go
 // early and the counter's polling cannot serialize behind itself.
@@ -107,10 +107,76 @@ case 'kiosk_card': {
   $cu    = zas_shadow_customer($d, $emp);
   $week  = zas_week_from();
   $spent = zas_spent_paisa($d, $id, $week);
+
+  // The face. Already on disk for anyone who has tapped before, so the usual
+  // tap costs nothing. The very first tap by a given person fetches it once —
+  // and only if the warm-up has not already done it — then it is there for
+  // good. If ZAS has no photo route yet, or no photo for them, this does
+  // nothing at all and the screen draws their initials instead.
+  if (zas_face_state($id) === '') zas_face_fetch([$id]);
+  $face = zas_face_state($id) === 'img' ? ('kiosk_api.php?a=kiosk_face&id=' . $id) : null;
+
   json_out(['ok'=>true, 'allowed'=>true, 'employee_id'=>$id, 'customer_id'=>(int)$cu['id'],
             'name'=>$cu['name'], 'code'=>(string)$cu['employee_id'], 'department'=>$cu['department'],
             'limit'=>zas_rupees($limit), 'spent'=>zas_rupees($spent),
-            'remaining'=>zas_rupees(max(0, $limit - $spent)), 'week_from'=>$week]);
+            'remaining'=>zas_rupees(max(0, $limit - $spent)), 'week_from'=>$week, 'face'=>$face]);
+}
+
+// ---------------------------------------------------------------------------
+//  One worker's face, off this server's disk. Never a call to ZAS: if it is
+//  not cached the counter gets a 404 and draws initials. Signed-in counter
+//  staff only — the faces are deliberately kept outside public_html so that
+//  the album cannot be walked by guessing employee ids.
+// ---------------------------------------------------------------------------
+case 'kiosk_face': {
+  require_role('sales', 'admin', 'accounts');
+  $id = (int)($_GET['id'] ?? 0);
+  $f  = $id > 0 ? zas_face_path($id) : '';
+  if (!$f || !is_file($f)) { http_response_code(404); exit; }
+
+  $bytes = (string)file_get_contents($f);
+  $info  = @getimagesizefromstring($bytes);
+  header('Content-Type: ' . ($info['mime'] ?? 'image/jpeg'));
+  header('Content-Length: ' . strlen($bytes));
+  // The counter may show the same face many times a day; let the browser keep
+  // it. Private, because it is a person's photograph.
+  header('Cache-Control: private, max-age=86400');
+  echo $bytes;
+  exit;
+}
+
+// ---------------------------------------------------------------------------
+//  Warm-up. Fetches the faces of everyone who has tapped here before but has
+//  no face on disk yet, a batch at a time, so the counter never waits for a
+//  first tap. Safe to call again and again: once everybody is cached it does
+//  nothing and says so. The screen calls it quietly after sign-in.
+// ---------------------------------------------------------------------------
+case 'kiosk_face_warm': {
+  require_role('sales', 'admin', 'accounts');
+  if (!defined('ZAS_PHOTO_URL') || ZAS_PHOTO_URL === '')
+    json_out(['ok'=>true, 'done'=>true, 'saved'=>0, 'left'=>0, 'off'=>true]);
+
+  // ONE warm-up at a time on this whole server. A warm request holds a PHP
+  // worker while ZAS answers, and the counter screen may be open in several
+  // places at once — without this lock each of them would start its own and
+  // they would queue up behind each other, which is enough to make taking an
+  // order feel slow. Whoever holds the lock does the work; everybody else is
+  // told there is nothing to do and stops asking.
+  $lock = @fopen(zas_face_dir() . '/.warm.lock', 'c');
+  if (!$lock || !@flock($lock, LOCK_EX | LOCK_NB))
+    json_out(['ok'=>true, 'done'=>true, 'saved'=>0, 'left'=>0, 'busy'=>true]);
+
+  $ids = db()->query('SELECT DISTINCT zas_emp_id FROM users WHERE zas_emp_id IS NOT NULL')
+             ->fetchAll(PDO::FETCH_COLUMN);
+  $todo = [];
+  foreach ($ids as $i) if (zas_face_state((int)$i) === '') $todo[] = (int)$i;
+  if (!$todo) json_out(['ok'=>true, 'done'=>true, 'saved'=>0, 'left'=>0]);
+
+  $r = zas_face_fetch(array_slice($todo, 0, ZAS_FACE_BATCH));
+  $left = max(0, count($todo) - ZAS_FACE_BATCH);
+  // A failure stops the run rather than hammering a route that is not there.
+  json_out(['ok'=>true, 'done'=>$left === 0 || $r['error'] !== null, 'saved'=>$r['saved'],
+            'none'=>$r['none'], 'left'=>$left, 'error'=>$r['error']]);
 }
 
 // ---------------------------------------------------------------------------

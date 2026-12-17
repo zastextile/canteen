@@ -69,6 +69,148 @@ function zas_spent_paisa(PDO $d, int $emp, string $week): int {
 //  'net' is set only when the request never got an answer (timeout, DNS,
 //  TLS, refused connection); per golden rule 12 that means no sale.
 // ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
+//  WORKER FACES
+//
+//  ZAS keeps every worker's photo in private storage and hands it out only to
+//  a signed-in gatekeeper or HOD, one audit line per view. The canteen's link
+//  key opens the card check and nothing else, so the canteen cannot reach a
+//  photo on its own: ZAS has to offer a route that takes the SAME link key.
+//  When it does, point ZAS_PHOTO_URL at it and everything below starts
+//  working. Until then nothing here does any harm — zas_photo_fetch() returns
+//  nothing, the counter shows initials, and no call is ever made.
+//
+//  The contract this is written against:
+//
+//      POST <ZAS_PHOTO_URL>        X-Link-Key: <the card key>
+//      {"employee_ids":[12,34,56]}
+//      -> {"ok":true,"photos":{"12":"data:image/webp;base64,…", "34":null}}
+//
+//  A face is fetched ONCE and then lives on this server's disk, so a tap never
+//  waits for ZAS twice for the same person. null means "no photo on file" and
+//  is remembered too, so we do not ask again and again for somebody who has
+//  none.
+// ---------------------------------------------------------------------------
+
+// How many faces one request asks ZAS for, and how long it will wait. Small
+// and short on purpose: the request holds a PHP worker while ZAS answers, and
+// serving a customer must never queue behind a picture. Ten at a time still
+// brings in a few hundred workers inside an hour.
+const ZAS_FACE_BATCH   = 10;
+const ZAS_FACE_TIMEOUT = 8;
+
+/** Where the faces are kept: OUTSIDE public_html, so nobody can walk the album
+ *  by guessing employee ids. kiosk_api.php serves them to a signed-in cashier.
+ *  Falls back to the system temp folder if the parent is not writable. */
+function zas_face_dir(): string {
+  static $dir = null;
+  if ($dir !== null) return $dir;
+  $try = dirname(__DIR__) . '/empcache';
+  if (!is_dir($try)) @mkdir($try, 0770, true);
+  if (!is_dir($try) || !is_writable($try)) $try = sys_get_temp_dir() . '/zas_empcache';
+  if (!is_dir($try)) @mkdir($try, 0770, true);
+  return $dir = $try;
+}
+
+/** The file a worker's face is kept in. '.none' marks somebody with no photo. */
+function zas_face_path(int $empId, bool $none = false): string {
+  return zas_face_dir() . '/' . $empId . ($none ? '.none' : '.img');
+}
+
+/** Is this face already on disk? 'img' = yes, 'none' = known to have none,
+ *  '' = never asked. A .none older than a week is treated as never asked, so
+ *  a photo added in ZAS later does turn up. */
+function zas_face_state(int $empId): string {
+  if (is_file(zas_face_path($empId))) return 'img';
+  $n = zas_face_path($empId, true);
+  if (is_file($n) && (time() - (int)@filemtime($n)) < 604800) return 'none';
+  return '';
+}
+
+/**
+ * Ask ZAS for faces we do not have yet and write them to disk.
+ * Never throws and never blocks for long: if ZAS is slow or the route is not
+ * there, the counter simply shows initials.
+ * @param list<int> $ids
+ * @return array{asked:int,saved:int,none:int,error:?string}
+ */
+function zas_face_fetch(array $ids): array {
+  $want = [];
+  foreach ($ids as $id) {
+    $id = (int)$id;
+    if ($id > 0 && zas_face_state($id) === '') $want[$id] = true;
+  }
+  $want = array_keys($want);
+  if (!$want) return ['asked' => 0, 'saved' => 0, 'none' => 0, 'error' => null];
+
+  if (!defined('ZAS_PHOTO_URL') || ZAS_PHOTO_URL === '' || !defined('ZAS_CARD_KEY') || ZAS_CARD_KEY === '') {
+    return ['asked' => 0, 'saved' => 0, 'none' => 0, 'error' => 'not_configured'];
+  }
+
+  $payload = json_encode(['employee_ids' => array_slice($want, 0, ZAS_FACE_BATCH)]);
+  $headers = ['Content-Type: application/json', 'Accept: application/json', 'X-Link-Key: ' . ZAS_CARD_KEY];
+  $raw = null; $code = 0;
+
+  if (function_exists('curl_init')) {
+    $ch = curl_init(ZAS_PHOTO_URL);
+    curl_setopt_array($ch, [
+      CURLOPT_POST => true, CURLOPT_POSTFIELDS => $payload, CURLOPT_HTTPHEADER => $headers,
+      CURLOPT_RETURNTRANSFER => true, CURLOPT_CONNECTTIMEOUT => 3,
+      CURLOPT_TIMEOUT => ZAS_FACE_TIMEOUT,
+    ]);
+    $raw = curl_exec($ch);
+    $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+    curl_close($ch);
+  } else {
+    $ctx = stream_context_create(['http' => [
+      'method' => 'POST', 'header' => implode("\r\n", $headers), 'content' => $payload,
+      'timeout' => ZAS_FACE_TIMEOUT, 'ignore_errors' => true,
+    ]]);
+    $raw = @file_get_contents(ZAS_PHOTO_URL, false, $ctx);
+    foreach ($http_response_header ?? [] as $h)
+      if (preg_match('#^HTTP/\S+\s+(\d{3})#', $h, $m)) $code = (int)$m[1];
+  }
+
+  if ($raw === false || $code !== 200) {
+    error_log('ZAS faces: HTTP ' . $code);
+    return ['asked' => count($want), 'saved' => 0, 'none' => 0, 'error' => 'http_' . $code];
+  }
+  $j = json_decode((string)$raw, true);
+  if (!is_array($j) || empty($j['ok']) || !isset($j['photos']) || !is_array($j['photos'])) {
+    return ['asked' => count($want), 'saved' => 0, 'none' => 0, 'error' => 'bad_reply'];
+  }
+
+  $saved = 0; $none = 0;
+  foreach ($j['photos'] as $id => $data) {
+    $id = (int)$id;
+    if ($id < 1) continue;
+    $bytes = is_string($data) ? zas_face_decode($data) : null;
+    if ($bytes === null) { @touch(zas_face_path($id, true)); $none++; continue; }
+    // Written beside and renamed, so a half-written file is never served.
+    $tmp = zas_face_path($id) . '.part';
+    if (@file_put_contents($tmp, $bytes) !== false && @rename($tmp, zas_face_path($id))) {
+      @unlink(zas_face_path($id, true));
+      $saved++;
+    } else {
+      @unlink($tmp);
+    }
+  }
+  // Anyone ZAS said nothing at all about has no photo.
+  foreach ($want as $id) if (zas_face_state($id) === '') { @touch(zas_face_path($id, true)); $none++; }
+
+  return ['asked' => count($want), 'saved' => $saved, 'none' => $none, 'error' => null];
+}
+
+/** A data: URL from ZAS turned back into bytes. Images only, and nothing
+ *  bigger than 2 MB — a face is a few kilobytes, so anything larger is wrong. */
+function zas_face_decode(string $data): ?string {
+  if (!preg_match('#^data:image/(webp|jpeg|jpg|png);base64,#i', $data, $m)) return null;
+  $b = base64_decode(substr($data, strlen($m[0])), true);
+  if ($b === false || strlen($b) < 64 || strlen($b) > 2097152) return null;
+  if (function_exists('getimagesizefromstring') && @getimagesizefromstring($b) === false) return null;
+  return $b;
+}
+
 function zas_card_check(string $fp): array {
   if (!defined('ZAS_CARD_URL') || !defined('ZAS_CARD_KEY') || ZAS_CARD_KEY === '') {
     error_log('ZAS link: ZAS_CARD_URL / ZAS_CARD_KEY missing from config.php');

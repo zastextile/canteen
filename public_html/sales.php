@@ -54,10 +54,18 @@ h1{font-size:22px}
 .row{display:flex;justify-content:space-between;align-items:center;padding:10px 0;border-bottom:1px solid rgba(255,255,255,.06);font-size:20px}
 .row:last-child{border-bottom:none}
 .low{color:#FF5C5C;font-weight:700}
-/* stock rows (read-only for the counter) */
+/* stock rows — read-only, except a dish that has run out (see extras_api.php) */
 .srow{padding:12px 0;gap:10px}
 .sname{font-size:20px;flex:1;min-width:0}
 .sqty{min-width:54px;text-align:center;font-size:26px;font-weight:700}
+.sout{color:#8A93A6;font-size:18px;font-weight:700}
+.ssold{color:#6B7488;font-size:12px;margin-top:2px}
+.tup{display:flex;gap:6px;align-items:center}
+.tup button{background:rgba(79,163,255,.16);border:1px solid rgba(79,163,255,.4);color:#9ECBFF;
+  font-size:20px;font-weight:700;min-width:46px;height:44px;border-radius:12px;cursor:pointer}
+.tup button:active{background:rgba(79,163,255,.3)}
+.tup button[disabled]{opacity:.45;cursor:default}
+.tupn{min-width:34px;text-align:center;font-size:22px;font-weight:700}
 /* empty-queue pledge */
 .pledge{display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:34px 20px 20px}
 .pl-icon{font-size:62px;line-height:1}
@@ -110,6 +118,22 @@ function clock(ts){
 }
 
 var lastIds='',ROWS=[];
+// Worker faces for the card orders in the queue. api.php sends photo_url as
+// NULL because it has no picture to give; the faces live on this server, put
+// there when the worker tapped at the counter, so the sale screen fetches the
+// handful it needs and fills them in itself. Remembered by order id, so the
+// same order is never asked about twice however long it sits in the queue.
+var FACES={};
+async function faces(ids){
+  var need=ids.filter(function(i){return !(i in FACES)});
+  if(!need.length)return;
+  need.forEach(function(i){FACES[i]=null});       // asked: do not ask again
+  try{
+    var j=await tapi('faces&ids='+need.join(','));
+    for(var k in (j.faces||{})) FACES[k]=j.faces[k];
+  }catch(e){}
+}
+
 async function queue(){
   var j=await api('queue');
   ROWS=j.rows;
@@ -118,6 +142,10 @@ async function queue(){
   lastIds=ids;
   if(TAB!=='queue')return;
   paintQueue(ROWS);
+  // Second pass: the queue is on screen at once, the faces arrive a moment
+  // later and it is repainted. Nothing ever waits for a picture.
+  await faces(j.rows.map(function(o){return o.id}));
+  if(TAB==='queue') paintQueue(ROWS);
 }
 
 // Drawing is split from fetching so the \u23f1 elapsed-time labels can be
@@ -139,7 +167,9 @@ function paintQueue(rows){
     var t=ago(o.placed_at);
     h+='<div class="oc '+o.status+'">'+
       '<div class="hero">'+
-        (o.photo_url?'<img src="'+esc(o.photo_url)+'" alt="">':'<div class="noface">👤</div>')+
+        // A card order shows the worker's own face; anything else falls back
+        // to the silhouette exactly as before.
+        (function(src){return src?'<img src="'+esc(src)+'" alt="">':'<div class="noface">👤</div>'})(o.photo_url||FACES[o.id])+
         '<div class="tok latin">'+esc(o.token)+'</div>'+
         '<div class="st"><span class="pill p-'+o.status+'">'+(o.status==='pending'?'⏳ نیا آرڈر':'تیار ہو رہا ہے')+'</span></div>'+
         '<div class="scrim"></div>'+
@@ -187,20 +217,76 @@ function speakLocal(text){
   window.__u=u;
 }
 
-// Read-only for the counter — only Accounts/Admin can change quantities.
-// Finished items (0) are hidden so staff only ever see what they can actually sell.
+// Quantities stay Accounts/Admin work, with one exception: a dish that has
+// run out can be put back by the counter, up to five, made fresh. Finished
+// items used to be hidden here; they are shown now, because a finished item
+// is the only one the counter can do anything about.
+//
+// Its own endpoint, so api.php is untouched.
+async function tapi(action,data){
+  var init=data
+    ? {method:'POST',headers:{'Content-Type':'application/json','X-CSRF':window.CSRF||''},body:JSON.stringify(data)}
+    : {method:'GET'};
+  var r=await fetch('extras_api.php?a='+action,init);
+  if(r.status===401){location.href='index.php';throw new Error('logged out')}
+  var j=await r.json();
+  if(!j.ok){toast(j.error||'Error',true);throw new Error(j.error||'topup error')}
+  return j;
+}
+// The stock tab asks extras_api.php, not api.php. Two reasons: a dish that has
+// never been stocked has no inventory row, so sales_today cannot see it — and
+// that is exactly the dish the counter needs to put back on — and api.php, the
+// file every screen depends on, is left untouched.
+var TMAX=5;
 async function stock(){
-  var j=await api('sales_today');
+  var j=await tapi('stock');
   if(TAB!=='stock')return;
-  var rows=(j.rows||[]).filter(function(r){return +r.qty>0});
+  var rows=j.rows||[]; TMAX=j.max||5;
   if(!rows.length){V.innerHTML='<div class="empty">🛒<br>آج کوئی اسٹاک نہیں</div>';return}
   var h='<div class="card">';
   rows.forEach(function(r){
     var q=Math.round(+r.qty);
-    h+='<div class="row srow"><div class="sname">'+(r.emoji||'🍽')+' '+esc(r.name_urdu||r.name)+'</div>'+
-       '<div class="sqty latin '+(q<=5?'low':'')+'">'+q+(q<=5?' ⚠':'')+'</div></div>';
+      // How much it sells, so the cook can see why it is near the top.
+    var sold=Math.round(+r.sold||0);
+    h+='<div class="row srow"><div class="sname">'+(r.emoji||'🍽')+' '+esc(r.name_urdu||r.name)+
+       (sold>0?'<div class="ssold latin">'+sold+' فروخت</div>':'')+'</div>';
+    if(q>0){
+      h+='<div class="sqty latin '+(q<=5?'low':'')+'">'+q+(q<=5?' ⚠':'')+'</div>';
+    }else{
+      // Finished. The counter may put back up to TMAX, made fresh.
+      h+='<div class="tup" id="t'+r.menu_item_id+'">'+
+         '<span class="sout">ختم</span>'+
+         '<button onclick="tstep('+r.menu_item_id+',-1)">−</button>'+
+         '<span class="tupn latin" id="tn'+r.menu_item_id+'">1</span>'+
+         '<button onclick="tstep('+r.menu_item_id+',1)">+</button>'+
+         '<button onclick="tadd('+r.menu_item_id+')" style="min-width:70px">شامل</button>'+
+         '</div>';
+    }
+    h+='</div>';
   });
   V.innerHTML=h+'</div>';
+}
+
+// How many to put back, 1..TMAX. Kept on the screen only; the server checks it
+// again, and checks the dish really is at zero, before anything is written.
+function tstep(id,by){
+  var n=document.getElementById('tn'+id); if(!n)return;
+  var v=Math.min(TMAX,Math.max(1,(+n.textContent||1)+by));
+  n.textContent=v;
+}
+async function tadd(id){
+  var n=document.getElementById('tn'+id), box=document.getElementById('t'+id);
+  if(!n||!box)return;
+  var v=+n.textContent||1;
+  box.querySelectorAll('button').forEach(function(b){b.disabled=true});
+  try{
+    var j=await tapi('topup',{menu_item_id:id,qty:v});
+    toast(j.name+' +'+j.qty);
+    LASTSV='';            // force the next poll to redraw
+    await stock();
+  }catch(e){
+    box.querySelectorAll('button').forEach(function(b){b.disabled=false});
+  }
 }
 
 // ---- live refresh ----

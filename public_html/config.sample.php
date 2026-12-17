@@ -30,4 +30,11 @@ define('ZAS_CARD_KEY', '');     // canteen SENDS this to ZAS on every card check
 define('ZAS_CHARGES_KEY', '');  // ZAS SENDS this to zas.php; the canteen checks it
 define('ZAS_DEFAULT_WEEKLY_LIMIT', 100000);  // paisa — Rs 1,000, used only until ZAS sends weekly_limit
 
+// The worker's face on the counter screen. Leave EMPTY until ZAS offers a
+// photo route that takes the same X-Link-Key as the card check: with it empty
+// nothing is ever requested and the counter simply draws the person's
+// initials. Faces are fetched once each and kept on this server, outside
+// public_html, so a tap never waits for ZAS twice for the same person.
+define('ZAS_PHOTO_URL', '');  // e.g. https://invoice.thqlinen.com/api/v1/index.php?route=/canteen/photos
+
 date_default_timezone_set('Asia/Karachi');
