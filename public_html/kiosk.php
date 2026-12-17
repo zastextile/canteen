@@ -34,14 +34,18 @@
 //      requests — 24 minutes on this server, i.e. one quiet spell between
 //      rushes.
 //
-//  Both are lifted here to 30 days. These values only take effect when they are
+//  Both are lifted here to a day, which is what the counter needs: the
+//  keep-alive below slides it forward every ten minutes, so while the browser
+//  is open it never runs out at all, and a PC switched off overnight is still
+//  signed in the next morning. Only a gap of more than a day — a weekend, a
+//  holiday — asks for the password again. These values only take effect when they are
 //  set BEFORE session_start(), and it is lib.php that starts the session, so
 //  they have to come above the require. The same two lines are at the top of
 //  kiosk_api.php: between them they cover every request the counter makes, and
 //  no other screen in the canteen is affected — the rest of the app keeps PHP's
 //  normal, shorter session exactly as it is today.
 // ---------------------------------------------------------------------------
-const KIOSK_STAY = 2592000;                               // 30 days, in seconds
+const KIOSK_STAY = 86400;                                 // one day, in seconds
 ini_set('session.gc_maxlifetime', (string)KIOSK_STAY);    // idle, server side
 ini_set('session.cookie_lifetime', (string)KIOSK_STAY);   // survives a close
 
@@ -54,8 +58,8 @@ $sup = $me && in_array($me['role'], ['admin','accounts'], true);   // may cancel
 // The cookie that is already in the browser was made by api.php?a=login, which
 // runs with PHP's own short cookie_lifetime, so it is still a browser-session
 // cookie however long this page's session now lasts. Re-sending it on every
-// load is what actually makes it outlive a close, and it slides the 30 days
-// forward each time the counter is used.
+// load is what actually makes it outlive a close, and it slides the day forward
+// each time the counter is used.
 if ($ok && !headers_sent()) {
   setcookie(session_name(), session_id(), [
     'expires'  => time() + KIOSK_STAY,

@@ -22,7 +22,7 @@
 // they are repeated rather than shared so that neither file depends on the
 // other being uploaded. They must come before lib.php, which starts the
 // session, and they apply to kiosk requests only — no other screen is affected.
-const KIOSK_STAY = 2592000;                               // 30 days, in seconds
+const KIOSK_STAY = 86400;                                 // one day, in seconds
 ini_set('session.gc_maxlifetime', (string)KIOSK_STAY);
 ini_set('session.cookie_lifetime', (string)KIOSK_STAY);
 
