@@ -99,17 +99,52 @@ function zas_spent_paisa(PDO $d, int $emp, string $week): int {
 const ZAS_FACE_BATCH   = 10;
 const ZAS_FACE_TIMEOUT = 8;
 
-/** Where the faces are kept: OUTSIDE public_html, so nobody can walk the album
- *  by guessing employee ids. kiosk_api.php serves them to a signed-in cashier.
- *  Falls back to the system temp folder if the parent is not writable. */
-function zas_face_dir(): string {
-  static $dir = null;
-  if ($dir !== null) return $dir;
-  $try = dirname(__DIR__) . '/empcache';
-  if (!is_dir($try)) @mkdir($try, 0770, true);
-  if (!is_dir($try) || !is_writable($try)) $try = sys_get_temp_dir() . '/zas_empcache';
-  if (!is_dir($try)) @mkdir($try, 0770, true);
-  return $dir = $try;
+/**
+ * Where the faces are kept. Three things matter, in this order:
+ *
+ *   1. OUTSIDE public_html, so the album cannot be walked by guessing employee
+ *      ids. Every candidate below is outside it.
+ *   2. Somewhere that lasts. The system temp folder is emptied on a reboot and
+ *      by the usual housekeeping, which would quietly undo "fetched once" and
+ *      start the downloads again, so it is the last resort and not the first.
+ *   3. Somewhere the web server can write, since the counter fetches a face
+ *      the first time an unknown worker taps. That rules out a folder only the
+ *      SSH user owns, so each candidate is actually tested, not assumed.
+ *
+ * Put ZAS_FACE_DIR in config.php to override all of this.
+ *
+ * @param list<string> $tried filled in with what was tried and why it was not
+ *                            used, for warmfaces.php to show when asked
+ */
+function zas_face_dir(array &$tried = []): string {
+  static $dir = null, $log = [];
+  if ($dir !== null) { $tried = $log; return $dir; }
+
+  $app  = dirname(__DIR__);                       // the app folder, above public_html
+  $list = [];
+  if (defined('ZAS_FACE_DIR') && ZAS_FACE_DIR !== '') $list[] = ZAS_FACE_DIR;
+  $list[] = $app . '/empcache';                   // beside public_html — the one we want
+  $list[] = $app . '/private_html/empcache';      // Cloudways keeps this off the web
+  $list[] = $app . '/tmp/empcache';               // the app's own tmp, not the system one
+  $list[] = sys_get_temp_dir() . '/zas_empcache'; // last resort: lasts only until a reboot
+
+  foreach ($list as $c) {
+    if (file_exists($c) && !is_dir($c)) { $log[] = "$c — something with that name is not a folder"; continue; }
+    if (!is_dir($c) && !@mkdir($c, 0770, true) && !is_dir($c)) {
+      $log[] = "$c — could not create it (the folder above is not writable)";
+      continue;
+    }
+    if (!is_writable($c)) { $log[] = "$c — exists, but cannot be written to"; continue; }
+    @chmod($c, 0770);                             // nobody outside this app, even on /tmp
+    $log[] = "$c — USING THIS ONE";
+    $tried = $log;
+    return $dir = $c;
+  }
+  // Nothing was writable. Return the last candidate so the caller fails in one
+  // clear place rather than on a null.
+  $log[] = 'nothing was writable — faces cannot be stored';
+  $tried = $log;
+  return $dir = end($list);
 }
 
 /** The file a worker's face is kept in. '.none' marks somebody with no photo. */
@@ -189,6 +224,10 @@ function zas_face_fetch(array $ids): array {
     // Written beside and renamed, so a half-written file is never served.
     $tmp = zas_face_path($id) . '.part';
     if (@file_put_contents($tmp, $bytes) !== false && @rename($tmp, zas_face_path($id))) {
+      // A worker's photograph: readable by this app, by nobody else on the
+      // server. Without this they land at 0644 and anyone with a login could
+      // read them, which matters most in the shared temp folder.
+      @chmod(zas_face_path($id), 0640);
       @unlink(zas_face_path($id, true));
       $saved++;
     } else {

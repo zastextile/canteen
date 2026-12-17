@@ -45,7 +45,35 @@ if (!defined('ZAS_PHOTO_URL') || ZAS_PHOTO_URL === '') {
   exit(1);
 }
 echo 'photo route: ', ZAS_PHOTO_URL, "\n";
-echo 'faces kept in: ', zas_face_dir(), "  (outside public_html)\n\n";
+
+$tried = [];
+$dir   = zas_face_dir($tried);
+echo "\nwhere the faces can be kept:\n";
+foreach ($tried as $t) echo '  ', $t, "\n";
+
+// Compare the exact fallback, not just "starts with the temp folder": an app
+// that genuinely lives under /tmp would otherwise be reported as a fallback
+// when it is nothing of the sort.
+$temp = realpath($dir) === realpath(sys_get_temp_dir() . '/zas_empcache');
+if ($temp) {
+  echo "\nNOTE: this is the system temp folder. It works, but it is emptied on a\n";
+  echo "      reboot, so the photos would be downloaded again afterwards. The\n";
+  echo "      lines above say why the better folders could not be used.\n";
+} else {
+  /* Anything left in the old temp folder from an earlier run is moved into the
+     proper one, so the same faces are not fetched a second time and no copies
+     are left lying about in a folder the other apps on this server can see. */
+  $old = sys_get_temp_dir() . '/zas_empcache';
+  if (is_dir($old) && realpath($old) !== realpath($dir)) {
+    $moved = 0;
+    foreach (glob($old . '/*') ?: [] as $f) {
+      if (is_file($f) && @rename($f, $dir . '/' . basename($f))) { @chmod($dir . '/' . basename($f), 0640); $moved++; }
+    }
+    @rmdir($old);
+    if ($moved) echo "\nmoved $moved face(s) out of $old into the folder above, and tidied it away.\n";
+  }
+}
+echo "\n";
 
 /* Who to fetch. Employee numbers on the command line win; otherwise everybody
    who has ever tapped a card at this canteen. */
