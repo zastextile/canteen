@@ -16,11 +16,38 @@
  */
 declare(strict_types=1);
 
-$PUB  = getenv('HOME') . '/applications/zfpvkgkjhr/public_html';
-$CFG  = $PUB . '/config.php';
 $LINE = "define('ZAS_PHOTO_URL', 'https://invoice.thqlinen.com/api/v1/index.php?route=/canteen/photos');";
 
 function die_(string $m): never { echo "\nSTOPPED: $m\nconfig.php has NOT been changed.\n"; exit(1); }
+
+/* Find the canteen's config.php. The path can be given on the command line;
+   otherwise look in the usual Cloudways places. The canteen is told apart from
+   the other apps on the server by its own ZAS_CARD_KEY setting, so the ZAS app
+   can never be edited by mistake. */
+$home = getenv('HOME') ?: (function_exists('posix_getpwuid') && function_exists('posix_geteuid')
+        ? (posix_getpwuid(posix_geteuid())['dir'] ?? '') : '');
+$tries = [];
+if (($argv[1] ?? '') !== '') $tries[] = $argv[1];
+if ($home !== '') {
+  $tries[] = $home . '/applications/zfpvkgkjhr/public_html/config.php';
+  foreach (glob($home . '/applications/*/public_html/config.php') ?: [] as $g) $tries[] = $g;
+}
+foreach (glob('/home/*/applications/*/public_html/config.php') ?: [] as $g) $tries[] = $g;
+
+$CFG = null;
+foreach (array_unique($tries) as $t) {
+  if (!is_file($t) || !is_readable($t)) continue;
+  $peek = (string) @file_get_contents($t);
+  if (str_contains($peek, 'ZAS_CARD_KEY')) { $CFG = $t; break; }   // this is the canteen
+}
+if ($CFG === null) {
+  echo "Could not find the canteen's config.php by itself.\n";
+  echo "Run it again with the path, like this:\n";
+  echo "  php ~/addphotourl.php ~/applications/zfpvkgkjhr/public_html/config.php\n";
+  die_('config.php not found');
+}
+$PUB = dirname($CFG);
+echo "using $CFG\n";
 
 if (!is_file($CFG))     die_("cannot find $CFG");
 if (!is_writable($CFG)) die_("$CFG is not writable");
