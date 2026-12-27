@@ -4,7 +4,13 @@ require_once __DIR__ . '/config.php';
 require_once __DIR__ . '/redis.php';
 
 redis_session_boot(); // routes sessions to Redis if reachable; silently no-ops otherwise (file sessions)
-session_set_cookie_params(['httponly' => true, 'samesite' => 'Lax', 'secure' => isset($_SERVER['HTTPS'])]);
+// Stay signed in for a day after the last use, on every screen (owner, 27 Dec
+// 2026). PHP's own default drops a quiet session after 24 minutes and forgets the
+// login when the browser closes. app.js also checks in every ten minutes, so a
+// screen left open never signs itself out; Log out still ends it at once.
+const STAY_SIGNED_IN = 86400;
+ini_set('session.gc_maxlifetime', (string)STAY_SIGNED_IN);
+session_set_cookie_params(['lifetime' => STAY_SIGNED_IN, 'path' => '/', 'httponly' => true, 'samesite' => 'Lax', 'secure' => isset($_SERVER['HTTPS'])]);
 session_start();
 
 function db(): PDO {
@@ -96,8 +102,18 @@ function require_role(string ...$roles): array {
   if (!in_array($u['role'], $roles, true)) fail('Forbidden', 403);
   return $u;
 }
+// Start the day again: PHP sends the cookie only once, at sign-in, and skips
+// saving a session in which nothing changed.
+function session_keep(): void {
+  if (session_status() !== PHP_SESSION_ACTIVE || empty($_SESSION['uid']) || headers_sent()) return;
+  $_SESSION['seen'] = time();
+  setcookie(session_name(), session_id(), ['expires' => time() + STAY_SIGNED_IN, 'path' => '/',
+    'httponly' => true, 'samesite' => 'Lax', 'secure' => isset($_SERVER['HTTPS'])]);
+}
+
 function page_guard(string ...$roles): array {
   $u = current_user();
+  if ($u) session_keep();
   if (!$u) { header('Location: index.php'); exit; }
   if ($roles && !in_array($u['role'], $roles, true)) { header('Location: index.php?e=role'); exit; }
   return $u;
@@ -171,6 +187,32 @@ function e(string $s): string { return htmlspecialchars($s, ENT_QUOTES, 'UTF-8')
 function asset(string $file): string {
   $path = __DIR__ . '/' . $file;
   return $file . '?v=' . (is_file($path) ? filemtime($path) : '1');
+}
+
+// ---------- Order numbers: 1, 2, 3 … starting again every Saturday ----------
+// Only the number people see. orders.id stays the real, unique id that order
+// lines, wallets, the audit log and ZAS use. A number is the order's place among
+// all orders of its Saturday-to-Friday week, so it never changes afterwards and
+// a cancelled order keeps its own. Returns [order id => number].
+function order_numbers(array $ids): array {
+  $ids = array_values(array_unique(array_filter(array_map('intval', $ids))));
+  if (!$ids) return [];
+  $in = implode(',', $ids);
+  try {
+    return array_map('intval', db()->query("SELECT id, n FROM (
+        SELECT id, ROW_NUMBER() OVER (PARTITION BY DATE(created_at) - INTERVAL (WEEKDAY(created_at) + 2) % 7 DAY ORDER BY id) AS n
+          FROM orders
+         WHERE created_at >= (SELECT DATE(MIN(created_at)) - INTERVAL 6 DAY FROM orders WHERE id IN ($in))
+      ) x WHERE id IN ($in)")->fetchAll(PDO::FETCH_KEY_PAIR));
+  } catch (Throwable $e) {
+    error_log('order numbers: ' . $e->getMessage());
+    return array_combine($ids, $ids);      // never stop the queue over a label
+  }
+}
+// Take turns for the moment an order is saved, so numbers follow the order in
+// which orders really land and two at once can never show the same one.
+function order_turn(PDO $d, int $kitchen): void {
+  $d->prepare('SELECT id FROM kitchens WHERE id = ? FOR UPDATE')->execute([$kitchen]);
 }
 
 // first active sales kitchen

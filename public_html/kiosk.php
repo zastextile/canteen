@@ -596,7 +596,7 @@ function showReceipt(j) {
   var v = document.getElementById('veil'), n = 5;
   v.innerHTML =
     '<div class="rcpt"><div class="tick">✓</div>' +
-    '<h3>Order #' + j.order_id + '</h3>' +
+    '<h3>' + ono(j, 28) + '</h3>' +
     '<div class="on">' + esc(j.name) + '</div>' +
     '<div class="items">' + (j.items || []).map(function (i) {
       return '<div class="ln"><span>' + i.qty + ' × ' + esc(i.name) + '</span><span>' + money(i.amount) + '</span></div>';
@@ -641,7 +641,7 @@ window.openRecent = async function () {
     var canCancel = SUP && o.status !== 'cancelled' && o.settle_state === 'unsettled' &&
                     (o.status === 'pending' || o.status === 'preparing');
     var canRefund = SUP && o.status !== 'cancelled' && +o.left_to_refund > 0 && !canCancel;
-    h += '<div class="ord"><div class="top"><div class="id">#' + o.id + '</div>' +
+    h += '<div class="ord"><div class="top"><div class="id">' + ono(o, 16) + '</div>' +
       '<span class="pill p-' + state + '">' + state + '</span>' +
       (o.sheet_ref ? '<span class="pill p-reserved">' + esc(o.sheet_ref) + '</span>' : '') +
       '<div class="amt">' + money(o.total) + '</div></div>' +
@@ -674,7 +674,7 @@ window.doCancel = async function (id) {
   var r = document.getElementById('cr' + id).value.trim();
   if (!r) { toast('Give a reason', true); return }
   busy(true);
-  try { await kapi('kiosk_cancel', { id: id, reason: r }); toast('Order #' + id + ' cancelled'); closeSheet(); loadMenu() }
+  try { await kapi('kiosk_cancel', { id: id, reason: r }); toast('Order cancelled'); closeSheet(); loadMenu() }
   catch (e) {} finally { busy(false) }
 };
 window.askRefund = function (id, max) {

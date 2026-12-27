@@ -249,6 +249,7 @@ case 'kiosk_order': {
            . ' left of ' . CURRENCY . ' ' . number_format(zas_rupees($limit)));
     }
 
+    order_turn($d, $sk);
     $d->prepare("INSERT INTO orders (customer_id,zas_emp_id,week_from,total,status,settle_state)
                  VALUES (?,?,?,?,'Pending','unsettled')")
       ->execute([(int)$cu['id'], $eid, $week, $total]);
@@ -266,7 +267,7 @@ case 'kiosk_order': {
     $d->commit();
     cache_bump('inventory');   // the sales kitchen just gave up stock
     audit((int)$me['id'], $me['name'], 'Kiosk order ' . CURRENCY . ' ' . $total . ' — employee ' . $eid, 'orders', $oid, null);
-    json_out(['ok'=>true, 'order_id'=>$oid, 'total'=>$total, 'items'=>$out,
+    json_out(['ok'=>true, 'order_id'=>$oid, 'token'=>order_numbers([$oid])[$oid] ?? $oid, 'placed_at'=>date('Y-m-d H:i:s'), 'total'=>$total, 'items'=>$out,
               'name'=>$cu['name'], 'remaining'=>zas_rupees(max(0, $limit - $spent - $cost))]);
   } catch (Throwable $ex) {
     if ($d->inTransaction()) $d->rollBack();
@@ -292,7 +293,9 @@ case 'kiosk_orders': {
     $ids = implode(',', array_map(fn($o) => (int)$o['id'], $orders));
     $items = db()->query("SELECT order_id, item_name AS name, quantity AS qty, subtotal
                           FROM order_items WHERE order_id IN ($ids)")->fetchAll();
+    $no = order_numbers(array_column($orders, 'id'));
     foreach ($orders as &$o) {
+      $o['token'] = $no[$o['id']] ?? $o['id'];
       $o['items'] = array_values(array_filter($items, fn($i) => (int)$i['order_id'] === (int)$o['id']));
       $o['left_to_refund'] = max(0, (float)$o['total'] - (float)$o['refunded']);
     }

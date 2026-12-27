@@ -170,7 +170,7 @@ function paintQueue(rows){
         // A card order shows the worker's own face; anything else falls back
         // to the silhouette exactly as before.
         (function(src){return src?'<img src="'+esc(src)+'" alt="">':'<div class="noface">👤</div>'})(o.photo_url||FACES[o.id])+
-        '<div class="tok latin">'+esc(o.token)+'</div>'+
+        '<div class="tok latin" style="background:none;padding:0">'+ono(o,28)+'</div>'+
         '<div class="st"><span class="pill p-'+o.status+'">'+(o.status==='pending'?'⏳ نیا آرڈر':'تیار ہو رہا ہے')+'</span></div>'+
         '<div class="scrim"></div>'+
         '<div class="amt latin">'+Math.round(o.total)+'<span>روپے</span></div>'+

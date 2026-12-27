@@ -238,7 +238,7 @@ window.confirmOrder=async function(){
     sfx.chime();celebrate();
     V.innerHTML='<div class="empty" style="color:#EDF1F8"><div style="font-size:60px">✅</div>'+
       '<h2 style="margin:10px 0 4px">Order Placed!</h2>'+
-      '<div style="color:#FFB020;font-size:40px;font-weight:700">Token '+j.token+'</div>'+
+      '<div style="margin:10px 0">'+ono(j,34)+'</div>'+
       '<div style="color:#8A93A6;margin-top:6px">'+(+j.total>0?fmt(j.total)+' paid from wallet · New balance '+fmt(j.balance):'Complimentary — nothing deducted · Balance '+fmt(j.balance))+'</div>'+
       '<button class="btn" style="margin-top:24px;width:auto;padding:14px 34px" onclick="document.querySelector(\'nav a[data-t=orders]\').click()">Track Order →</button></div>';
   }catch(e){cart()}
@@ -252,7 +252,7 @@ async function orders(){
   var st={pending:'Pending',preparing:'Preparing',delivered:'Delivered',cancelled:'Cancelled',reversed:'Reversed'};
   var h='';
   j.rows.forEach(function(o){
-    h+='<div class="card"><div class="line" style="border:none"><b>Token '+esc(o.token)+'</b>'+
+    h+='<div class="card"><div class="line" style="border:none">'+ono(o,16)+
       '<span class="pill p-'+o.status+'">'+st[o.status]+'</span></div>'+
       (o.items||[]).map(function(i){return '<div class="line" style="font-size:14px;color:#8A93A6">'+i.qty+'× '+esc(i.name_snapshot)+(+i.is_comp?' <span class="freetag" style="margin:0;font-size:10px">FREE</span>':'')+'<span>'+(+i.is_comp?'PKR 0':fmt(i.qty*i.price_snapshot))+'</span></div>'}).join('')+
       '<div class="line"><span style="color:#8A93A6;font-size:12px">'+o.placed_at+'</span><b>'+fmt(o.total)+'</b></div>'+

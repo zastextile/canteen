@@ -50,6 +50,7 @@ case 'login': {
 case 'logout': { require_login(); session_destroy(); json_out(['ok'=>true]); }
 case 'whoami': {
   $u = require_login();
+  session_keep();
   json_out(['ok'=>true,'id'=>(int)$u['id'],'name'=>$u['name'],'username'=>$u['username'],'role'=>$u['role'],
             'kitchen_id'=>$u['kitchen_id']?(int)$u['kitchen_id']:null,'csrf'=>csrf_token()]);
 }
@@ -485,8 +486,12 @@ case 'queue': {
                           FROM order_items oi LEFT JOIN menu_items m ON m.id=oi.menu_item_id
                           LEFT JOIN categories c ON c.name=m.category
                           WHERE oi.order_id IN ($ids)")->fetchAll();
-    foreach ($orders as &$o)
+    $no = order_numbers(array_column($orders, 'id'));
+    foreach ($orders as &$o) {
+      $o['token'] = $no[$o['id']] ?? $o['id'];
       $o['items'] = array_values(array_filter($items, fn($i)=>(int)$i['order_id']===(int)$o['id']));
+    }
+    unset($o);
   }
   json_out(['ok'=>true,'rows'=>$orders]);
 }
@@ -636,6 +641,7 @@ case 'place_order': {
       $st->execute([(int)$u['id']]);
       if ((float)$st->fetchColumn() < $total) { $d->rollBack(); fail('Insufficient wallet balance'); }
     }
+    order_turn($d, $sk);
     $d->prepare("INSERT INTO orders (customer_id,total,status) VALUES (?,?,'Pending')")
       ->execute([(int)$u['id'],$total]);
     $oid = (int)$d->lastInsertId();
@@ -656,7 +662,7 @@ case 'place_order': {
     $d->commit();
     cache_bump('inventory'); // sales-kitchen stock just dropped — sales_today/customer_menu must reflect it now
     audit((int)$u['id'],$u['name'],'Place order '.CURRENCY.' '.$total.($compCount?' + '.$compCount.' complimentary':''),'orders',$oid,null);
-    json_out(['ok'=>true,'order_id'=>$oid,'token'=>$oid,'total'=>$total,'balance'=>wallet_balance((int)$u['id'])]);
+    json_out(['ok'=>true,'order_id'=>$oid,'token'=>order_numbers([$oid])[$oid] ?? $oid,'placed_at'=>date('Y-m-d H:i:s'),'total'=>$total,'balance'=>wallet_balance((int)$u['id'])]);
   } catch (Throwable $ex) { if ($d->inTransaction()) $d->rollBack(); fail('Order failed: '.$ex->getMessage(),500); }
 }
 case 'my_orders': {
@@ -669,8 +675,12 @@ case 'my_orders': {
     $ids = implode(',', array_map(fn($o)=>(int)$o['id'], $orders));
     $items = db()->query("SELECT order_id,item_name AS name_snapshot,quantity AS qty,price AS price_snapshot,is_comp
                           FROM order_items WHERE order_id IN ($ids)")->fetchAll();
-    foreach ($orders as &$o)
+    $no = order_numbers(array_column($orders, 'id'));
+    foreach ($orders as &$o) {
+      $o['token'] = $no[$o['id']] ?? $o['id'];
       $o['items'] = array_values(array_filter($items, fn($i)=>(int)$i['order_id']===(int)$o['id']));
+    }
+    unset($o);
   }
   json_out(['ok'=>true,'rows'=>$orders,'balance'=>wallet_balance((int)$u['id'])]);
 }
@@ -690,8 +700,12 @@ case 'orders_list': {
     $ids = implode(',', array_map(fn($o)=>(int)$o['id'], $orders));
     $items = db()->query("SELECT order_id,item_name AS name_snapshot,quantity AS qty,price AS price_snapshot,menu_item_id,is_comp
                           FROM order_items WHERE order_id IN ($ids)")->fetchAll();
-    foreach ($orders as &$o)
+    $no = order_numbers(array_column($orders, 'id'));
+    foreach ($orders as &$o) {
+      $o['token'] = $no[$o['id']] ?? $o['id'];
       $o['items'] = array_values(array_filter($items, fn($i)=>(int)$i['order_id']===(int)$o['id']));
+    }
+    unset($o);
   }
   json_out(['ok'=>true,'rows'=>$orders]);
 }

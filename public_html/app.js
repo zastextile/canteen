@@ -28,6 +28,15 @@ window.boot = async function () {
   return me;
 };
 
+// Check in every ten minutes, and when the screen is looked at again, so an open
+// page stays signed in. Failures are ignored: being asked is the whole point.
+(function () {
+  var last = Date.now();
+  function hello() { if (window.ME) { last = Date.now(); fetch('api.php?a=whoami', { cache: 'no-store' }).catch(function () {}); } }
+  setInterval(hello, 600000);
+  document.addEventListener('visibilitychange', function () { if (!document.hidden && Date.now() - last > 300000) hello(); });
+})();
+
 window.toast = function (msg, bad) {
   var t = document.createElement('div');
   t.textContent = msg;
@@ -38,6 +47,17 @@ window.toast = function (msg, bad) {
          : 'background:rgba(61,214,140,.14);border:1px solid rgba(61,214,140,.35);color:#3DD68C');
   document.body.appendChild(t);
   setTimeout(function () { t.style.opacity = '0'; setTimeout(function () { t.remove(); }, 350); }, 2400);
+};
+
+// An order number with its date, in that weekday's own colour. Numbers start again
+// every Saturday, so the date is part of the number: "#12  Sat 27 Dec".
+window.ono = function (o, size) {
+  var C = ['#3DD68C', '#4FA3FF', '#B79CFF', '#FF8FC4', '#2DD4BF', '#FF9A62', '#FFB020'];   // Sun … Sat
+  var d = new Date(String(o.placed_at).replace(' ', 'T')), z = size || 16, ok = !isNaN(d);
+  return '<span class="ono" dir="ltr" style="display:inline-flex;align-items:baseline;gap:.45em;white-space:nowrap;' +
+    'background:' + (ok ? C[d.getDay()] : C[6]) + ';color:#0B0F1A;font-family:\'Space Grotesk\',sans-serif;font-weight:700;' +
+    'border-radius:10px;padding:.12em .55em;line-height:1.35;font-size:' + z + 'px"><b>#' + parseInt(o.token, 10) + '</b>' +
+    (ok ? '<b style="font-size:.72em">' + d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }) + '</b>' : '') + '</span>';
 };
 
 window.fmt = function (n) { return 'PKR ' + Number(n).toLocaleString('en-PK', { maximumFractionDigits: 0 }); };
