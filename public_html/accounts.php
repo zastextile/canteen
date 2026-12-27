@@ -161,10 +161,10 @@ async function salesstock(){
   M.innerHTML='<h1>Sales Stock (Today)</h1><div class="bar">'+
     '<span style="color:#8A93A6;font-size:13px">Tap − / + to change by 1. Dishes with no stock yet are listed too, so a new menu item shows up here straight away.</span></div><div id="tbl">Loading…</div>';
   var j=await api('salesstock_list');CACHE.ss=j.rows;STEP={};
-  var h='<table><tr><th>Kitchen</th><th>Menu Item</th><th>Remaining Qty</th><th style="text-align:right">Adjust Stock</th></tr>';
+  var h=SS.bar(j.rows)+'<table id="sstab"><tr><th>Menu Item</th><th>Sold in 4 weeks</th><th>Kitchen</th><th>Remaining Qty</th><th style="text-align:right">Adjust Stock</th></tr>';
   j.rows.forEach(function(r,i){
-    h+='<tr><td>'+esc(r.kitchen)+'</td><td>'+(r.emoji||'')+' '+esc(r.name)+
-       (+r.never_stocked?' <span class="pill" style="background:rgba(255,255,255,.07);color:#8A93A6">never stocked</span>':'')+'</td>'+
+    h+=SS.row(r)+'<td>'+(r.emoji||'')+' '+esc(r.name)+
+       (+r.never_stocked?' <span class="pill" style="background:rgba(255,255,255,.07);color:#8A93A6">never stocked</span>':'')+SS.sub(r)+'</td>'+SS.sold(r)+'<td>'+esc(r.kitchen)+'</td>'+
        '<td><span class="qv" id="q'+i+'"></span></td>'+
        '<td style="text-align:right;white-space:nowrap">'+
          '<button class="btn step minus" id="m'+i+'" onclick="stepQty('+i+',-1)" title="Reduce by 1">−</button> '+
@@ -172,7 +172,8 @@ async function salesstock(){
          '<button class="btn ghost" onclick="bulkForm('+i+')">Set qty</button>'+
        '</td></tr>';
   });
-  document.getElementById('tbl').innerHTML=h+'</table>';
+  document.getElementById('tbl').innerHTML=h+'</table><p id="ssnone" hidden style="color:#8A93A6">No dish matches.</p>';
+  SS.ready();
   j.rows.forEach(function(r,i){paintQty(i)});
 }
 // Taps land on screen at once; the accumulated change is sent as ONE request

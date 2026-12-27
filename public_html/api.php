@@ -330,13 +330,21 @@ case 'salesstock_list': {
   $rows = db()->query("SELECT COALESCE(i.id,0) id, k.id kitchen_id, m.id menu_item_id,
                          COALESCE(i.quantity,0) AS qty, m.name, NULL AS name_urdu,
                          c.icon AS emoji, k.name kitchen, m.menu_group,
-                         CASE WHEN i.id IS NULL THEN 1 ELSE 0 END AS never_stocked
+                         CASE WHEN i.id IS NULL THEN 1 ELSE 0 END AS never_stocked,
+                         m.category, COALESCE(s.sold,0) AS sold
                        FROM menu_items m
                        JOIN kitchens k ON k.type='sales' AND k.status='active'
                        LEFT JOIN inventory i ON i.menu_item_id = m.id AND i.kitchen_id = k.id
                        LEFT JOIN categories c ON c.name = m.category
+                       LEFT JOIN (SELECT oi.menu_item_id, SUM(oi.quantity) sold
+                                    FROM orders o JOIN order_items oi ON oi.order_id = o.id
+                                   WHERE o.created_at >= NOW() - INTERVAL 28 DAY AND o.status NOT IN ('Cancelled','Reversed')
+                                   GROUP BY oi.menu_item_id) s ON s.menu_item_id = m.id
                        WHERE m.status='active'
-                       ORDER BY m.name")->fetchAll();
+                       -- finished dishes that sell come first, then what is in stock, then
+                       -- finished dishes nobody bought in four weeks; fast movers first in each
+                       ORDER BY CASE WHEN COALESCE(i.quantity,0) > 0 THEN 1 WHEN COALESCE(s.sold,0) > 0 THEN 0 ELSE 2 END,
+                                sold DESC, m.name")->fetchAll();
   json_out(['ok'=>true,'rows'=>$rows]);
 }
 
