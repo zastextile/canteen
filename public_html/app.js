@@ -60,55 +60,66 @@ window.ono = function (o, size) {
     (ok ? '<b style="font-size:.72em">' + d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }) + '</b>' : '') + '</span>';
 };
 
-// Sales Stock, for admin and the manager alike: menu-type buttons, a search box
+// Sales Stock, for admin and the manager alike: category buttons, menu-type
+// buttons (Standard / Special / Executive), a search box
 // and three groups. The choice is kept while the list reloads after a change.
 window.SS = (function () {
-  var cat = '', q = '';
+  var pick = { c: '', t: '' }, q = '';          // c = category, t = menu type
+  var T = { standard: 'Standard', special: '⭐ Special', executive: '👑 Executive' };
   var G = [['Finished, fast moving first', '#FF8080'], ['In stock, fast moving first', '#3DD68C'], ['Finished, not sold in 4 weeks', '#8A93A6']];
   function e(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return '&#' + c.charCodeAt(0) + ';'; }); }
   function grp(r) { return +r.qty > 0 ? 1 : +r.sold > 0 ? 0 : 2; }
   var last;
   function apply() {
-    var seen = {}, any = false;
+    var seen = {}, any = false, n = {}, z = {};
+    function add(k, v, f) { [k + '|' + v, k + '|'].forEach(function (x) { n[x] = (n[x] || 0) + 1; if (f) z[x] = (z[x] || 0) + 1; }); }
     document.querySelectorAll('#sstab tr[data-g]').forEach(function (tr) {
-      tr.hidden = (cat && tr.dataset.c !== cat) || (q && tr.dataset.n.indexOf(q) < 0);
-      if (!tr.hidden) seen[tr.dataset.g] = any = true;
+      var d = tr.dataset, okC = !pick.c || d.c === pick.c, okT = !pick.t || d.t === pick.t;
+      // Each button counts what it would show together with the other row's choice.
+      if (okT) add('c', d.c, d.g === '0');
+      if (okC) add('t', d.t, d.g === '0');
+      tr.hidden = !okC || !okT || (q && d.n.indexOf(q) < 0);
+      if (!tr.hidden) seen[d.g] = any = true;
     });
     document.querySelectorAll('#sstab tr[data-h]').forEach(function (tr) { tr.hidden = !seen[tr.dataset.h]; });
     document.querySelectorAll('#sscat button').forEach(function (b) {
-      var on = b.dataset.c === cat;
+      var k = b.dataset.k, on = b.dataset.v === pick[k], x = k + '|' + b.dataset.v, s = b.querySelectorAll('span');
       b.style.background = on ? '#FFB020' : 'rgba(255,255,255,.06)'; b.style.color = on ? '#1A1205' : '#EDF1F8';
+      b.style.opacity = n[x] || on ? 1 : .4;
+      s[0].textContent = n[x] || 0; s[1].textContent = z[x] || ''; s[1].hidden = !z[x];
     });
     var no = document.getElementById('ssnone'); if (no) no.hidden = any;
   }
   return {
     bar: function (rows) {
       last = null;
-      var n = {}, z = {}, all = 0;
-      rows.forEach(function (r) { var c = r.category || 'Other'; n[c] = (n[c] || 0) + 1; if (grp(r) === 0) { z[c] = (z[c] || 0) + 1; all++; } });
-      if (cat && !n[cat]) cat = '';
-      function b(c, t, k, f) {
-        return '<button type="button" data-c="' + e(c) + '" style="border:1px solid rgba(255,255,255,.12);border-radius:99px;padding:8px 14px;font:inherit;font-size:14px;font-weight:700;cursor:pointer">' +
-          e(t) + ' <span style="opacity:.65">' + k + '</span>' + (f ? ' <span title="finished and selling" style="background:#FF5C5C;color:#fff;border-radius:99px;padding:0 7px;font-size:12px">' + f + '</span>' : '') + '</button>';
+      var cs = {}, ts = {};
+      rows.forEach(function (r) { cs[r.category || 'Other'] = 1; ts[r.menu_group || 'standard'] = 1; });
+      if (!cs[pick.c]) pick.c = '';
+      if (!ts[pick.t]) pick.t = '';
+      function b(k, v, t) {
+        return '<button type="button" data-k="' + k + '" data-v="' + e(v) + '" style="border:1px solid rgba(255,255,255,.12);border-radius:99px;padding:8px 14px;font:inherit;font-size:14px;font-weight:700;cursor:pointer">' +
+          e(t) + ' <span style="opacity:.65"></span> <span title="finished and selling" style="background:#FF5C5C;color:#fff;border-radius:99px;padding:0 7px;font-size:12px"></span></button>';
       }
+      var line = '<div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:';
       // On a phone: kitchen and sold columns fold away so − and + stay in reach.
       return '<style>#sstab .ssm{display:none}@media(max-width:860px){#sstab{display:table;width:100%;white-space:normal}' +
         '#sstab tr[data-g]>:nth-child(2),#sstab tr[data-g]>:nth-child(3),#sstab tr:first-child>:nth-child(2),#sstab tr:first-child>:nth-child(3){display:none}' +
         '#sstab .ssm{display:inline}#sstab td,#sstab th{padding:10px 6px}#sstab td:last-child .btn{padding:8px 9px;font-size:13px}#sstab .btn.step{min-width:36px;width:36px}}</style>' +
-        '<div id="sscat" style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:14px">' + b('', 'All', rows.length, all) +
-        Object.keys(n).sort().map(function (c) { return b(c, c, n[c], z[c]); }).join('') +
-        '<input id="ssq" placeholder="Search dish…" value="' + e(q) + '" style="flex:1 1 180px;max-width:260px"></div>';
+        '<div id="sscat">' + line + '10px">' + b('c', '', 'All') + Object.keys(cs).sort().map(function (c) { return b('c', c, c); }).join('') + '</div>' +
+        line + '14px">' + b('t', '', 'All types') + Object.keys(T).filter(function (t) { return ts[t]; }).map(function (t) { return b('t', t, T[t]); }).join('') +
+        '<input id="ssq" placeholder="Search dish…" value="' + e(q) + '" style="flex:1 1 180px;max-width:260px"></div></div>';
     },
     // Attributes for a dish row, with its group's heading before the first of each group.
     row: function (r) {
       var g = grp(r), h = g === last ? '' : '<tr data-h="' + g + '"><td colspan="5" style="font-weight:700;color:' + G[g][1] + ';background:rgba(255,255,255,.03)">' + G[g][0] + '</td></tr>';
       last = g;
-      return h + '<tr data-g="' + g + '" data-c="' + e(r.category || 'Other') + '" data-n="' + e(String(r.name).toLowerCase()) + '">';
+      return h + '<tr data-g="' + g + '" data-c="' + e(r.category || 'Other') + '" data-t="' + e(r.menu_group || 'standard') + '" data-n="' + e(String(r.name).toLowerCase()) + '">';
     },
-    sub: function (r) { return '<div style="font-size:12px;color:#8A93A6">' + e(r.category || 'Other') + '<span class="ssm"> · sold ' + Math.round(+r.sold || 0) + '</span></div>'; },
+    sub: function (r) { return '<div style="font-size:12px;color:#8A93A6">' + e(r.category || 'Other') + (r.menu_group && r.menu_group !== 'standard' ? ' · <b style="color:#FFB020">' + e(T[r.menu_group] || r.menu_group) + '</b>' : '') + '<span class="ssm"> · sold ' + Math.round(+r.sold || 0) + '</span></div>'; },
     sold: function (r) { return '<td style="color:#8A93A6"><b style="color:#EDF1F8">' + Math.round(+r.sold || 0) + '</b></td>'; },
     ready: function () {
-      document.getElementById('sscat').onclick = function (ev) { var b = ev.target.closest('button'); if (!b) return; cat = b.dataset.c; if (window.sfx) sfx.tick(); apply(); };
+      document.getElementById('sscat').onclick = function (ev) { var b = ev.target.closest('button'); if (!b) return; pick[b.dataset.k] = b.dataset.v; if (window.sfx) sfx.tick(); apply(); };
       document.getElementById('ssq').oninput = function () { q = this.value.trim().toLowerCase(); apply(); };
       apply();
     }
