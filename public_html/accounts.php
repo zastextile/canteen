@@ -82,7 +82,9 @@ main{animation:mfade .25s ease}
   <a data-s="purchase" class="on">🧾 New Purchase</a>
   <a data-s="alloc">🛒 Allocate to Sales</a>
   <a data-s="salesstock">📦 Sales Stock</a>
-  <a data-s="topup">💰 Wallet Top-Up</a>
+  <!-- Wallet Top-Up moved to Admin on 27 Dec 2026, at the owner's instruction.
+       The api.php 'topup' action is admin-only now too, so this is not merely
+       a hidden menu entry: accounts cannot reach it by any route. -->
   <a data-s="comp">🎁 Free Items</a>
   <a data-s="photos">📷 Dish Photos</a>
   <a data-s="reports">📈 Reports</a>
@@ -100,7 +102,7 @@ function openDlg(h){DLG.innerHTML=h;DLG.showModal()}
 function closeDlg(){DLG.close()}
 function nav(s){
   document.querySelectorAll('aside a[data-s]').forEach(function(a){a.classList.toggle('on',a.dataset.s===s)});
-  ({purchase:purchase,alloc:alloc,salesstock:salesstock,topup:topup,comp:comp,
+  ({purchase:purchase,alloc:alloc,salesstock:salesstock,comp:comp,
     photos:photos,reports:reports,account:account})[s]();
 }
 document.querySelectorAll('aside a[data-s]').forEach(function(a){a.onclick=function(){sfx.tick();nav(a.dataset.s)}});
@@ -223,24 +225,7 @@ window.bulkGo=async function(i){
 };
 
 // ---------- Wallet Top-Up ----------
-async function topup(){
-  M.innerHTML='<h1>Wallet Top-Up</h1><div class="form">Loading…</div>';
-  await loadRefs(true);
-  M.innerHTML='<h1>Wallet Top-Up</h1><form class="form" id="tf">'+
-    '<div class="row"><label>Customer</label><select name="customer_id" id="tc">'+DATA.customers.map(function(c){return '<option value="'+c.id+'">'+esc(c.name)+' — '+fmt(c.balance)+'</option>'}).join('')+'</select></div>'+
-    '<div class="row"><label>Amount (PKR)</label><div class="quick" id="tq">'+[500,1000,2000,5000].map(function(a){return '<button type="button" data-a="'+a+'">'+a+'</button>'}).join('')+'</div></div>'+
-    '<div class="row"><input name="amount" id="ta" type="number" min="1" placeholder="Custom amount" required></div>'+
-    '<button class="btn" type="submit" style="padding:14px">Add Balance</button></form>';
-  document.querySelectorAll('#tq button').forEach(function(b){b.onclick=function(){sfx.tick();
-    document.querySelectorAll('#tq button').forEach(function(x){x.classList.toggle('on',x===b)});
-    ta.value=b.dataset.a}});
-  document.getElementById('tf').onsubmit=async function(ev){
-    ev.preventDefault();
-    var j=await api('topup',{customer_id:tc.value,amount:ta.value});
-    sfx.chime();celebrate();toast('New balance: '+fmt(j.balance));
-    DATA.done=false;topup();
-  };
-}
+// The Wallet Top-Up screen that stood here is now on the Admin side only.
 
 // ---------- Free Items ----------
 async function comp(){

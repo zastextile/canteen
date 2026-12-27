@@ -322,10 +322,12 @@ case 'salesstock_list': {
 
 // ---------- Wallet ----------
 case 'topup': {
-  $me = require_role('accounts','admin');
+  // Admin only, at the owner's instruction (27 Dec 2026). It used to be
+  // accounts as well; both the screen in accounts.php and this check were
+  // changed together, so accounts cannot reach it by any route.
+  $me = require_role('admin');
   $b=body(); $cust=(int)($b['customer_id']??0); $amt=(float)($b['amount']??0);
   if (!$cust||$amt==0.0) fail('Customer and amount required');
-  if ($amt < 0 && $me['role'] !== 'admin') fail('Only admin can deduct');
   $c = db()->prepare("SELECT id,name FROM users WHERE id=? AND role='customer' AND status='active'"); $c->execute([$cust]);
   if (!$c->fetch()) fail('Customer not found');
   $d = db(); $d->beginTransaction();

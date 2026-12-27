@@ -76,6 +76,7 @@ dialog label{font-size:12px;color:#8A93A6;letter-spacing:1px;text-transform:uppe
   <a data-s="inventory">🥬 Inventory</a>
   <a data-s="salesstock">🛒 Sales Stock</a>
   <a data-s="wallets">💰 Wallets</a>
+  <a data-s="autotop">🔁 Auto Weekly Top-Up</a>
   <a data-s="comp">🎁 Complimentary</a>
   <a data-s="reports">📈 Reports</a>
   <a data-s="audit">🕓 Audit Log</a>
@@ -94,7 +95,8 @@ function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){retur
 function nav(s){
   document.querySelectorAll('aside a[data-s]').forEach(function(a){a.classList.toggle('on',a.dataset.s===s)});
   ({dash:dash,users:function(){users()},customers:function(){users('customer')},kitchens:kitchens,vendors:vendors,
-    items:items,menu:menu,orders:orders,inventory:inventory,salesstock:salesstock,wallets:wallets,comp:comp,
+    items:items,menu:menu,orders:orders,inventory:inventory,salesstock:salesstock,wallets:wallets,
+    autotop:autotop,comp:comp,
     reports:reports,audit:auditLog,account:account})[s]();
 }
 document.querySelectorAll('aside a[data-s]').forEach(function(a){a.onclick=function(){sfx.tick();nav(a.dataset.s)}});
@@ -469,6 +471,103 @@ window.wAdj=function(i,sign){
     '<div style="display:flex;gap:10px;justify-content:flex-end"><button class="btn ghost" onclick="closeDlg()">Cancel</button><button class="btn" onclick="wGo('+w.id+','+sign+')">Save</button></div>');
 };
 window.wGo=async function(id,sign){await api('topup',{customer_id:id,amount:sign*Math.abs(+fq.value),remarks:frm.value});closeDlg();toast('Wallet updated');sfx.chime();nav('wallets')};
+
+// ---------- Auto Weekly Top-Up ----------
+// Standing instructions: "every Monday, put PKR 2,000 in Ali's wallet", or
+// "every Friday bring everyone up to PKR 1,000". Manual top-up above is
+// untouched; this runs alongside it. Its own endpoint, so api.php is not
+// involved, and admin-only on the server as well as in this menu.
+var DAYS=['','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'];
+async function xapi(action,data){
+  var init=data?{method:'POST',headers:{'Content-Type':'application/json','X-CSRF':window.CSRF||''},body:JSON.stringify(data)}
+                :{method:'GET'};
+  var r=await fetch('extras_api.php?a='+action,init);
+  if(r.status===401){location.href='index.php';throw new Error('logged out')}
+  var j=await r.json();
+  if(!j.ok){toast(j.error||'Error',true);throw new Error(j.error||'error')}
+  return j;
+}
+async function autotop(){
+  M.innerHTML='<h1>Auto Weekly Top-Up</h1><div id="tbl">Loading…</div>';
+  var j;
+  try{ j=await xapi('auto_list') }
+  catch(e){
+    // Say what actually went wrong rather than guessing at it. A missing table
+    // is only one of the reasons this can fail, and blaming the migration when
+    // the real cause is something else sends you looking in the wrong place.
+    var why=String(e&&e.message||e);
+    document.getElementById('tbl').innerHTML='<p style="color:#FF8080">Could not load: '+esc(why)+'</p>'+
+      (/wallet_auto|doesn.t exist|Base table/i.test(why)
+        ? '<p style="color:#8A93A6">That looks like the tables are not there yet — run <b>migration_wallet_auto.sql</b> in Database Manager.</p>' : '');
+    return;
+  }
+  CACHE.auto=j.rows; CACHE.autocust=j.customers;
+
+  var h='<div class="bar"><button class="btn" onclick="autoForm(null)">+ New weekly top-up</button>'+
+        ' <button class="btn ghost" onclick="autoRun()">Run now</button></div>';
+  h+='<p style="color:#8A93A6;margin:0 0 14px">Money is added once a week, on the day you choose. '+
+     'A week already paid is never paid twice, however many times this runs.</p>';
+  if(!j.rows.length){
+    h+='<p style="color:#8A93A6">Nothing set up yet. Everything still works as it does today — '+
+       'use <b>+ New weekly top-up</b> to start one.</p>';
+    document.getElementById('tbl').innerHTML=h; return;
+  }
+  h+='<table><tr><th>Who</th><th>Every</th><th>Amount</th><th>Last paid</th><th>Next</th><th></th></tr>';
+  j.rows.forEach(function(r,i){
+    var amt=(r.mode==='upto'?'up to ':'')+fmt(r.amount);
+    h+='<tr'+(r.active?'':' style="opacity:.45"')+'>'+
+       '<td>'+esc(r.who||'(removed customer)')+(r.note?'<div style="color:#8A93A6;font-size:12px">'+esc(r.note)+'</div>':'')+'</td>'+
+       '<td>'+DAYS[r.day_of_week]+'</td>'+
+       '<td style="font-weight:700">'+amt+'</td>'+
+       '<td>'+(r.last?esc(String(r.last).slice(0,16)):'<span style="color:#8A93A6">never</span>')+'</td>'+
+       '<td>'+(r.due_now?'<span style="color:#FFB020;font-weight:700">due now</span>':esc(r.next))+'</td>'+
+       '<td style="text-align:right">'+
+         '<button class="btn ghost" onclick="autoForm('+i+')">Edit</button> '+
+         '<button class="btn ghost" onclick="autoToggle('+r.id+')">'+(r.active?'Switch off':'Switch on')+'</button> '+
+         '<button class="btn red" onclick="autoDel('+r.id+')">Delete</button></td></tr>';
+  });
+  document.getElementById('tbl').innerHTML=h+'</table>';
+}
+window.autoForm=function(i){
+  var r=i===null?{id:0,customer_id:null,amount:'',mode:'add',day_of_week:1,note:''}:CACHE.auto[i];
+  var all=r.customer_id===null;
+  openDlg('<h3>'+(r.id?'Edit':'New')+' weekly top-up</h3>'+
+    '<div class="row"><label>Who</label><select id="aw" onchange="document.getElementById(\'acwrap\').style.display=this.value===\'all\'?\'none\':\'\'">'+
+      '<option value="all"'+(all?' selected':'')+'>All customers</option>'+
+      '<option value="one"'+(all?'':' selected')+'>One customer</option></select></div>'+
+    '<div class="row" id="acwrap"'+(all?' style="display:none"':'')+'><label>Customer</label><select id="ac">'+
+      CACHE.autocust.map(function(c){return '<option value="'+c.id+'"'+(+c.id===+r.customer_id?' selected':'')+'>'+esc(c.name)+' — '+fmt(c.wallet)+'</option>'}).join('')+
+      '</select></div>'+
+    '<div class="row"><label>Every</label><select id="ad">'+
+      [1,2,3,4,5,6,7].map(function(d){return '<option value="'+d+'"'+(d===+r.day_of_week?' selected':'')+'>'+DAYS[d]+'</option>'}).join('')+
+      '</select></div>'+
+    '<div class="row"><label>How</label><select id="am">'+
+      '<option value="add"'+(r.mode==='add'?' selected':'')+'>Add this much every week</option>'+
+      '<option value="upto"'+(r.mode==='upto'?' selected':'')+'>Bring the balance up to this much</option></select>'+
+      '<div style="color:#8A93A6;font-size:12px;margin-top:4px">“Add” always pays. “Bring up to” pays only the shortfall, and nothing if they are already above it.</div></div>'+
+    '<div class="row"><label>Amount (PKR)</label><input id="aa" type="number" min="1" step="1" value="'+(r.amount||'')+'"></div>'+
+    '<div class="row"><label>Note (optional)</label><input id="an" maxlength="200" value="'+esc(r.note||'')+'"></div>'+
+    '<div style="display:flex;gap:10px;justify-content:flex-end"><button class="btn ghost" onclick="closeDlg()">Cancel</button>'+
+    '<button class="btn" onclick="autoSave('+r.id+')">Save</button></div>');
+};
+window.autoSave=async function(id){
+  var all=document.getElementById('aw').value==='all';
+  await xapi('auto_save',{id:id,all_customers:all,customer_id:document.getElementById('ac').value,
+    amount:document.getElementById('aa').value,mode:document.getElementById('am').value,
+    day_of_week:document.getElementById('ad').value,note:document.getElementById('an').value});
+  closeDlg();toast('Saved');sfx.chime();nav('autotop');
+};
+window.autoToggle=async function(id){await xapi('auto_toggle',{id:id});nav('autotop')};
+window.autoDel=async function(id){
+  if(!confirm('Remove this weekly top-up? Money it has already paid stays in the wallets and in the reports.'))return;
+  await xapi('auto_delete',{id:id});toast('Removed');nav('autotop');
+};
+window.autoRun=async function(){
+  var j=await xapi('auto_run',{});
+  if(j.paid>0){sfx.chime();celebrate();toast(j.paid+' paid, '+fmt(j.total))}
+  else toast(j.skipped>0?'Everybody has already had this week':'Nothing is due right now');
+  nav('autotop');
+};
 
 // ---------- Complimentary ----------
 async function comp(){
