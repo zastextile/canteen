@@ -66,6 +66,22 @@ function pop_ranks(): array {
   }) ?: [];
 }
 
+// What each dish sold: today, and since the canteen opened. Pieces handed out
+// (free ones too) and rupees taken. Cancelled and reversed orders do not count.
+// Everything before today is kept for ten minutes; today is always fresh.
+function dish_sales(): array {
+  $q = function (string $when): array {
+    $out = [];
+    foreach (db()->query("SELECT oi.menu_item_id id, SUM(oi.quantity) n, SUM(CASE WHEN oi.is_comp = 1 THEN 0 ELSE oi.subtotal END) rs
+                            FROM orders o JOIN order_items oi ON oi.order_id = o.id
+                           WHERE o.created_at $when AND o.status NOT IN ('Cancelled','Reversed') AND oi.menu_item_id IS NOT NULL
+                           GROUP BY oi.menu_item_id") as $r) $out[(string)(int)$r['id']] = [(float)$r['n'], (float)$r['rs']];
+    return $out;
+  };
+  return ['today' => $q('>= CURDATE()'),
+          'before' => cache_remember('dishsales:' . date('Y-m-d'), 600, fn() => $q('< CURDATE()')) ?: []];
+}
+
 $a = $_GET['a'] ?? '';
 // Reads, fetched with a plain GET and so without a CSRF token. Each one still
 // checks the role; auto_list and access_list are admin-only.
@@ -315,10 +331,19 @@ case 'stock': {
     if ($as !== $bs) return $bs <=> $as;            // more sold, higher up
     return strcasecmp((string)$a['name'], (string)$b['name']);
   });
-  foreach ($rows as &$r) $r['sold'] = (float)($sold[(string)$r['menu_item_id']] ?? 0);
+  $ds = dish_sales();
+  foreach ($rows as &$r) {
+    $k = (string)$r['menu_item_id'];
+    $t = $ds['today'][$k] ?? [0, 0];
+    $b = $ds['before'][$k] ?? [0, 0];
+    $r += ['today_qty' => $t[0], 'today_rs' => $t[1], 'total_qty' => $t[0] + $b[0], 'total_rs' => $t[1] + $b[1]];
+  }
   unset($r);
+  $day = db()->query("SELECT COUNT(*) orders, COALESCE(SUM(total),0) rs FROM orders
+                       WHERE created_at >= CURDATE() AND status NOT IN ('Cancelled','Reversed')")->fetch();
 
-  json_out(['ok' => true, 'rows' => $rows, 'max' => TOPUP_MAX, 'days' => POP_DAYS]);
+  json_out(['ok' => true, 'rows' => $rows, 'max' => TOPUP_MAX,
+            'today' => ['orders' => (int)$day['orders'], 'rs' => (float)$day['rs'], 'qty' => array_sum(array_column($ds['today'], 0))]]);
 }
 
 // ---------------------------------------------------------------------------

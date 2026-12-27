@@ -49,23 +49,36 @@ h1{font-size:22px}
 .acts .done{border-color:rgba(61,214,140,.5);color:#3DD68C}
 .pill{display:inline-block;padding:4px 16px;border-radius:99px;font-size:16px;font-weight:700}
 .p-pending{background:rgba(255,176,32,.2);color:#FFB020}.p-preparing{background:rgba(79,163,255,.2);color:#4FA3FF}
-/* Stock tab */
-.card{background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.09);border-radius:20px;padding:14px 18px;margin:10px 16px}
-.row{display:flex;justify-content:space-between;align-items:center;padding:10px 0;border-bottom:1px solid rgba(255,255,255,.06);font-size:20px}
-.row:last-child{border-bottom:none}
-.low{color:#FF5C5C;font-weight:700}
-/* stock rows — read-only, except a dish that has run out (see extras_api.php) */
-.srow{padding:12px 0;gap:10px}
-.sname{font-size:20px;flex:1;min-width:0}
-.sqty{min-width:54px;text-align:center;font-size:26px;font-weight:700}
-.sout{color:#8A93A6;font-size:18px;font-weight:700}
-.ssold{color:#6B7488;font-size:12px;margin-top:2px}
-.tup{display:flex;gap:6px;align-items:center}
-.tup button{background:rgba(79,163,255,.16);border:1px solid rgba(79,163,255,.4);color:#9ECBFF;
-  font-size:20px;font-weight:700;min-width:46px;height:44px;border-radius:12px;cursor:pointer}
-.tup button:active{background:rgba(79,163,255,.3)}
+/* Stock tab — made for a phone in one hand */
+.day{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:10px 14px 4px}
+.day div{background:linear-gradient(160deg,rgba(255,176,32,.13),rgba(255,255,255,.03));border:1px solid rgba(255,176,32,.22);border-radius:16px;padding:9px 6px;text-align:center;font-size:13px;color:#B9C2D4;line-height:1.5}
+.day b{display:block;font-family:'Space Grotesk',sans-serif;font-size:20px;color:#FFB020;line-height:1.3;white-space:nowrap}
+.sec{display:flex;align-items:center;gap:9px;margin:18px 18px 8px;font-size:18px;font-weight:700}
+.sec i{width:9px;height:9px;border-radius:50%}
+.sec span{font-family:'Space Grotesk',sans-serif;font-size:13px;color:#8A93A6;background:rgba(255,255,255,.07);border-radius:99px;padding:1px 10px}
+.items{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,310px),1fr));gap:10px;padding:0 14px;align-items:start}
+.it{background:rgba(255,255,255,.045);border:1px solid rgba(255,255,255,.08);border-radius:18px;padding:12px}
+.it.out{border-color:rgba(255,92,92,.28);background:linear-gradient(170deg,rgba(255,92,92,.07),rgba(255,255,255,.03) 60%)}
+.it .top{display:flex;align-items:center;gap:12px}
+/* 4:5, the shape dish photos are saved in, so the whole dish shows */
+.it .pic{position:relative;width:72px;height:90px;flex:none;border-radius:14px;background:#141A2A;display:grid;place-items:center;font-size:36px;overflow:hidden}
+.it .pic img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.it .nm{flex:1;min-width:0;font-family:'Space Grotesk','Noto Naskh Arabic',sans-serif;font-size:18px;font-weight:700;line-height:1.3;overflow-wrap:anywhere}
+.it .left{flex:none;min-width:58px;text-align:center;border-radius:13px;padding:4px 10px 5px;background:rgba(61,214,140,.13);color:#3DD68C;font-size:12px;line-height:1.3}
+.it .left b{display:block;font-family:'Space Grotesk',sans-serif;font-size:23px;line-height:1.15}
+.it .left.low{background:rgba(255,176,32,.15);color:#FFB020}
+.it .left.none{background:rgba(255,92,92,.15);color:#FF8080;font-size:15px;font-weight:700;padding:9px 10px}
+.it .nums{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px}
+.it .nums div{display:flex;justify-content:space-between;align-items:center;gap:6px;background:rgba(255,255,255,.05);border-radius:11px;padding:5px 10px;font-size:14px;color:#8A93A6;line-height:1.35}
+.it .nums b{font-family:'Space Grotesk',sans-serif;font-size:17px;color:#EDF1F8}
+.it .nums small{font-family:'Space Grotesk',sans-serif;font-size:12px;color:#8A93A6;white-space:nowrap}
+.it .nums .t b{color:#FFB020}
+.tup{display:flex;gap:8px;align-items:stretch;margin-top:10px;height:46px}
+.tup button{border-radius:13px;font-family:inherit;font-weight:700;cursor:pointer;border:1px solid rgba(255,255,255,.14);background:rgba(255,255,255,.07);color:#EDF1F8;font-size:24px;width:50px;line-height:1}
+.tup .tupn{width:38px;display:grid;place-items:center;font-size:22px;font-weight:700}
+.tup .add{flex:1;width:auto;border:none;background:linear-gradient(135deg,#FFB020,#F07818);color:#1A1205;font-size:18px}
+.tup button:active{transform:scale(.97)}
 .tup button[disabled]{opacity:.45;cursor:default}
-.tupn{min-width:34px;text-align:center;font-size:22px;font-weight:700}
 /* empty-queue pledge */
 .pledge{display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:34px 20px 20px}
 .pl-icon{font-size:62px;line-height:1}
@@ -82,10 +95,10 @@ nav a span{display:block;font-size:24px;margin-bottom:2px}
 </head>
 <body>
 <header>
-  <h1>🧾 آرڈر قطار</h1>
+  <h1 id="ttl">🧾 آرڈر قطار</h1>
   <div style="display:flex;gap:8px">
     <button class="mute" id="mute">🔊</button>
-    <button class="mute" onclick="logout()" title="Logout">⏻</button>
+    <button class="mute" onclick="logout()" title="Logout" aria-label="Logout" style="display:grid;place-items:center;color:#FF8080"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 3v9M6.3 6.8a8 8 0 1 0 11.4 0"/></svg></button>
   </div>
 </header>
 <div id="view"></div>
@@ -102,6 +115,7 @@ muteBtn.textContent=sfx.muted?'🔇':'🔊';
 muteBtn.onclick=function(){muteBtn.textContent=sfx.toggle()?'🔇':'🔊'};
 document.querySelectorAll('nav a').forEach(function(a){a.onclick=function(){sfx.tick();TAB=a.dataset.t;
   document.querySelectorAll('nav a').forEach(function(x){x.classList.toggle('on',x===a)});
+  document.getElementById('ttl').textContent=TAB==='queue'?'🧾 آرڈر قطار':'🛒 آج کا اسٹاک';window.scrollTo(0,0);
   IDLE=0;TAB==='queue'?queue():stock();schedule()}});
 
 var urduNum={1:'ایک',2:'دو',3:'تین',4:'چار',5:'پانچ',6:'چھ',7:'سات',8:'آٹھ',9:'نو',10:'دس'};
@@ -237,42 +251,42 @@ async function tapi(action,data){
 // never been stocked has no inventory row, so sales_today cannot see it — and
 // that is exactly the dish the counter needs to put back on — and api.php, the
 // file every screen depends on, is left untouched.
-var TMAX=5;
+var TMAX=5,PICS=null,STEP={};      // STEP: chosen amounts, kept when the list redraws itself
+function n0(x){return Math.round(+x||0).toLocaleString('en-US')}
+function itemCard(r){
+  var id=r.menu_item_id,q=Math.round(+r.qty),pic=PICS&&PICS[String(id)];
+  return '<div class="it'+(q>0?'':' out')+'"><div class="top">'+
+      '<div class="pic">'+(pic?'<img src="'+esc(pic.url)+'" alt="" loading="lazy">':(r.emoji||'🍽'))+'</div>'+
+      '<div class="nm"><bdi>'+esc(r.name_urdu||r.name)+'</bdi></div>'+
+      (q>0?'<div class="left'+(q<=5?' low':'')+'"><b>'+q+'</b>باقی</div>':'<div class="left none">ختم</div>')+
+    '</div>'+
+    '<div class="nums"><div class="t"><span>آج <b>'+n0(r.today_qty)+'</b></span><small dir="ltr">Rs '+n0(r.today_rs)+'</small></div>'+
+      '<div><span>کل <b>'+n0(r.total_qty)+'</b></span><small dir="ltr">Rs '+n0(r.total_rs)+'</small></div></div>'+
+    // Finished: the counter may put back up to TMAX, made fresh.
+    (q>0?'':'<div class="tup" id="t'+id+'"><button onclick="tstep('+id+',1)" aria-label="plus">+</button>'+
+      '<span class="tupn latin" id="tn'+id+'">'+(STEP[id]||1)+'</span>'+
+      '<button onclick="tstep('+id+',-1)" aria-label="minus">−</button>'+
+      '<button class="add" onclick="tadd('+id+')">شامل کریں</button></div>')+
+    '</div>';
+}
 async function stock(){
+  if(!PICS){PICS={};api('dish_photo_list').then(function(p){PICS=p.photos||{};if(TAB==='stock')stock()}).catch(function(){})}
   var j=await tapi('stock');
   if(TAB!=='stock')return;
-  var rows=j.rows||[]; TMAX=j.max||5;
+  var rows=j.rows||[],d=j.today||{}; TMAX=j.max||5;
   if(!rows.length){V.innerHTML='<div class="empty">🛒<br>آج کوئی اسٹاک نہیں</div>';return}
-  var h='<div class="card">';
-  rows.forEach(function(r){
-    var q=Math.round(+r.qty);
-      // How much it sells, so the cook can see why it is near the top.
-    var sold=Math.round(+r.sold||0);
-    h+='<div class="row srow"><div class="sname">'+(r.emoji||'🍽')+' '+esc(r.name_urdu||r.name)+
-       (sold>0?'<div class="ssold latin">'+sold+' فروخت</div>':'')+'</div>';
-    if(q>0){
-      h+='<div class="sqty latin '+(q<=5?'low':'')+'">'+q+(q<=5?' ⚠':'')+'</div>';
-    }else{
-      // Finished. The counter may put back up to TMAX, made fresh.
-      h+='<div class="tup" id="t'+r.menu_item_id+'">'+
-         '<span class="sout">ختم</span>'+
-         '<button onclick="tstep('+r.menu_item_id+',-1)">−</button>'+
-         '<span class="tupn latin" id="tn'+r.menu_item_id+'">1</span>'+
-         '<button onclick="tstep('+r.menu_item_id+',1)">+</button>'+
-         '<button onclick="tadd('+r.menu_item_id+')" style="min-width:70px">شامل</button>'+
-         '</div>';
-    }
-    h+='</div>';
-  });
-  V.innerHTML=h+'</div>';
+  function group(title,color,list){return list.length?'<div class="sec"><i style="background:'+color+'"></i>'+title+' <span>'+list.length+'</span></div><div class="items">'+list.map(itemCard).join('')+'</div>':''}
+  V.innerHTML='<div class="day"><div>آج کی فروخت<b dir="ltr">Rs '+n0(d.rs)+'</b></div><div>آج کے آرڈر<b>'+n0(d.orders)+'</b></div><div>آج کے آئٹم<b>'+n0(d.qty)+'</b></div></div>'+
+    group('ختم ہو گیا','#FF5C5C',rows.filter(function(r){return Math.round(+r.qty)<=0}))+
+    group('موجود ہے','#3DD68C',rows.filter(function(r){return Math.round(+r.qty)>0}));
 }
 
 // How many to put back, 1..TMAX. Kept on the screen only; the server checks it
 // again, and checks the dish really is at zero, before anything is written.
 function tstep(id,by){
   var n=document.getElementById('tn'+id); if(!n)return;
-  var v=Math.min(TMAX,Math.max(1,(+n.textContent||1)+by));
-  n.textContent=v;
+  STEP[id]=Math.min(TMAX,Math.max(1,(+n.textContent||1)+by));
+  n.textContent=STEP[id];
 }
 async function tadd(id){
   var n=document.getElementById('tn'+id), box=document.getElementById('t'+id);
@@ -281,6 +295,7 @@ async function tadd(id){
   box.querySelectorAll('button').forEach(function(b){b.disabled=true});
   try{
     var j=await tapi('topup',{menu_item_id:id,qty:v});
+    delete STEP[id];
     toast(j.name+' +'+j.qty);
     LASTSV='';            // force the next poll to redraw
     await stock();

@@ -83,8 +83,6 @@ main{animation:mfade .25s ease}
   <a data-s="alloc">🛒 Allocate to Sales</a>
   <a data-s="salesstock">📦 Sales Stock</a>
   <a data-s="topup">💰 Wallet Top-Up</a>
-  <a data-s="comp">🎁 Free Items</a>
-  <a data-s="photos">📷 Dish Photos</a>
   <a data-s="reports">📈 Reports</a>
   <a data-s="account">⚙️ My Account</a>
   <a onclick="logout()" style="margin-top:auto;color:#FF8080">⏻ Logout</a>
@@ -100,8 +98,8 @@ function openDlg(h){DLG.innerHTML=h;DLG.showModal()}
 function closeDlg(){DLG.close()}
 function nav(s){
   document.querySelectorAll('aside a[data-s]').forEach(function(a){a.classList.toggle('on',a.dataset.s===s)});
-  ({purchase:purchase,alloc:alloc,salesstock:salesstock,topup:topup,comp:comp,
-    photos:photos,reports:reports,account:account})[s]();
+  ({purchase:purchase,alloc:alloc,salesstock:salesstock,topup:topup,
+    reports:reports,account:account})[s]();
 }
 document.querySelectorAll('aside a[data-s]').forEach(function(a){a.onclick=function(){sfx.tick();nav(a.dataset.s)}});
 
@@ -245,118 +243,6 @@ async function topup(){
     DATA.done=false;topup();
   };
 }
-
-// ---------- Free Items ----------
-async function comp(){
-  M.innerHTML='<h1>Free Items</h1><div class="form">Loading…</div>';
-  await loadRefs();
-  var j=await api('comp_list');
-  var h='<h1>Free Items</h1><form class="form" id="cf2" style="margin-bottom:22px">'+
-    '<div class="row"><label>Customer</label><select name="customer_id">'+DATA.customers.map(function(c){return '<option value="'+c.id+'">'+esc(c.name)+'</option>'}).join('')+'</select></div>'+
-    '<div class="row"><label>Menu Item (given free)</label><select name="menu_item_id">'+DATA.menu.map(function(m){return '<option value="'+m.id+'">'+(m.emoji||'')+' '+esc(m.name)+'</option>'}).join('')+'</select></div>'+
-    '<div class="row"><label>Quantity Limit</label><input name="qty_allowed" type="number" min="1" max="100" value="1" required></div>'+
-    '<div class="row"><label>Limit Type</label><select name="repeat_daily"><option value="0">Total — one-time allowance</option><option value="1">Daily — resets every day</option></select></div>'+
-    '<div class="row"><label>Days (none = every day)</label><div class="quick" style="grid-template-columns:repeat(7,1fr)" id="cdays">'+['Mo','Tu','We','Th','Fr','Sa','Su'].map(function(d,ix){return '<button type="button" data-v="'+(ix+1)+'" onclick="this.classList.toggle(\'on\')">'+d+'</button>'}).join('')+'</div></div>'+
-    '<div class="row"><label>Time Window (optional)</label><div style="display:flex;gap:8px;align-items:center"><input name="time_from" type="time"><span style="color:#8A93A6">to</span><input name="time_to" type="time"></div></div>'+
-    '<div class="row"><label>Expiry Date (optional)</label><input name="expiry_date" type="date" min="'+new Date().toISOString().slice(0,10)+'"></div>'+
-    '<button class="btn" type="submit" style="padding:14px">Assign Free Item</button></form>';
-  var act=j.rows.filter(function(r){return r.state==='active'||r.state==='used up'});
-  if(act.length){
-    h+='<table><tr><th>Customer</th><th>Item</th><th>Used</th><th>Schedule</th><th>Assigned by</th><th></th></tr>';
-    act.forEach(function(r){
-      var D={'1':'Mon','2':'Tue','3':'Wed','4':'Thu','5':'Fri','6':'Sat','7':'Sun'},sch=[];
-      if(r.days_of_week)sch.push(r.days_of_week.split(',').map(function(v){return D[v]}).join(' '));
-      if(r.time_from)sch.push(r.time_from.slice(0,5)+'–'+r.time_to.slice(0,5));
-      if(+r.repeat_daily)sch.push('daily reset');
-      h+='<tr><td>'+esc(r.customer)+'</td><td>'+(r.emoji||'')+' '+esc(r.item)+'</td>'+
-         '<td><span class="freetag">'+r.qty_used+'/'+r.qty_allowed+'</span></td>'+
-         '<td style="color:#8A93A6;font-size:13px">'+(sch.join(' · ')||'any time')+' · '+(r.expiry_date?'till '+r.expiry_date:'no expiry')+'</td>'+
-         '<td style="color:#8A93A6">'+esc(r.assigned_by)+'</td>'+
-         '<td style="text-align:right"><button class="btn red" onclick="compRm('+r.id+')">Remove</button></td></tr>';
-    });
-    h+='</table>';
-  }
-  M.innerHTML=h;
-  document.getElementById('cf2').onsubmit=async function(ev){
-    ev.preventDefault();var fd=new FormData(this);
-    var days=Array.prototype.slice.call(document.querySelectorAll('#cdays button.on')).map(function(b){return b.dataset.v}).join(',');
-    var j2=await api('comp_save',{customer_ids:[+fd.get('customer_id')],menu_item_ids:[+fd.get('menu_item_id')],
-      qty_allowed:fd.get('qty_allowed'),expiry_date:fd.get('expiry_date'),days:days,
-      time_from:fd.get('time_from'),time_to:fd.get('time_to'),repeat_daily:fd.get('repeat_daily')==='1'?1:0});
-    sfx.chime();toast(j2.created?'Free item assigned ✓':'Already assigned — skipped');nav('comp');
-  };
-}
-window.compRm=async function(id){
-  if(!confirm('Remove this free-item allocation?'))return;
-  await api('comp_remove',{id:id});toast('Removed');nav('comp');
-};
-
-// ---------- Dish Photos ----------
-// Whatever picture is chosen is cover-cropped to 4:5 and re-encoded to a
-// 512x640 WebP in the browser, so a 4 MB camera shot arrives around 30 KB.
-async function photos(){
-  M.innerHTML='<h1>Dish Photos</h1><div class="bar"><span style="color:#8A93A6;font-size:13px">'+
-    'Customers see these instead of the emoji. Any picture works — it is resized automatically.</span></div><div id="tbl">Loading…</div>';
-  await loadRefs(true);
-  var ph={};try{ph=(await api('dish_photo_list')).photos||{}}catch(e){}
-  CACHE.ph=ph;CACHE.m=DATA.menu;
-  var h='<table><tr><th>Photo</th><th>Item</th><th>Category</th><th>Price</th><th style="text-align:right"></th></tr>';
-  DATA.menu.forEach(function(m,i){
-    var p=ph[String(m.id)];
-    h+='<tr><td>'+(p?'<img src="'+p.url+'?v='+Date.now()+'" alt="" style="width:46px;height:58px;object-fit:cover;border-radius:8px;display:block">'
-      :'<div style="width:46px;height:58px;border-radius:8px;border:1px dashed rgba(255,255,255,.2);display:grid;place-items:center;font-size:20px">'+(m.emoji||'🍽')+'</div>')+'</td>'+
-      '<td>'+esc(m.name)+(p?'<div style="font-size:11px;color:#3DD68C">photo '+p.kb+' KB</div>':'')+'</td>'+
-      '<td>'+esc(m.category)+'</td><td>'+fmt(m.price)+'</td>'+
-      '<td style="text-align:right"><button class="btn ghost" onclick="dishPhoto('+i+')">📷 '+(p?'Replace':'Add photo')+'</button></td></tr>';
-  });
-  document.getElementById('tbl').innerHTML=h+'</table>';
-}
-window.DISHPHOTO='';
-window.dishPhoto=function(i){
-  var m=CACHE.m[i],p=(CACHE.ph||{})[String(m.id)];
-  DISHPHOTO='';
-  openDlg('<h3>Photo — '+esc(m.name)+'</h3>'+
-    '<p style="color:#8A93A6;margin:-6px 0 14px;font-size:13px">Pick any photo; it is resized to 512×640 WebP automatically. '+
-    'No photo means the '+(m.emoji||'🍽')+' emoji is used.</p>'+
-    '<div style="display:flex;gap:16px;align-items:flex-start;margin-bottom:14px">'+
-      '<img id="dprev" src="'+(p?p.url+'?v='+Date.now():'')+'" style="width:110px;height:138px;object-fit:cover;border-radius:12px;'+
-      'background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.12);'+(p?'':'display:none')+'">'+
-      '<div id="dnone" style="width:110px;height:138px;border-radius:12px;border:1px dashed rgba(255,255,255,.2);'+
-      'display:'+(p?'none':'grid')+';place-items:center;font-size:40px">'+(m.emoji||'🍽')+'</div>'+
-      '<div style="flex:1"><input type="file" accept="image/*" onchange="dishPick(this)" style="width:100%">'+
-      '<div id="dinfo" style="color:#8A93A6;font-size:12px;margin-top:10px">'+(p?'Current photo '+p.kb+' KB':'No photo yet')+'</div></div></div>'+
-    '<div style="display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap">'+
-      (p?'<button class="btn red" onclick="dishPhotoDel('+m.id+')">Remove</button>':'')+
-      '<button class="btn ghost" onclick="closeDlg()">Cancel</button>'+
-      '<button class="btn" onclick="dishPhotoSave('+m.id+')">Save photo</button></div>');
-};
-window.dishPick=function(inp){
-  var f=inp.files[0];if(!f)return;
-  var img=new Image();
-  img.onload=function(){
-    var W=512,H=640,c=document.createElement('canvas');c.width=W;c.height=H;
-    var x=c.getContext('2d'),s=Math.max(W/img.width,H/img.height),w=img.width*s,h=img.height*s;
-    x.drawImage(img,(W-w)/2,(H-h)/2,w,h);
-    DISHPHOTO=c.toDataURL('image/webp',0.75);
-    if(DISHPHOTO.indexOf('image/webp')<0)DISHPHOTO=c.toDataURL('image/jpeg',0.8);
-    var pv=document.getElementById('dprev');pv.src=DISHPHOTO;pv.style.display='block';
-    document.getElementById('dnone').style.display='none';
-    document.getElementById('dinfo').textContent='Ready to save — '+Math.round(DISHPHOTO.length*0.75/1024)+' KB, 512×640';
-  };
-  img.onerror=function(){toast('Could not read this image',true)};
-  img.src=URL.createObjectURL(f);
-};
-window.dishPhotoSave=async function(id){
-  if(!DISHPHOTO){toast('Pick a photo first',true);return}
-  try{var j=await api('dish_photo_save',{menu_item_id:id,data:DISHPHOTO});
-    closeDlg();toast('Photo saved — '+j.kb+' KB');sfx.whoosh();nav('photos');
-  }catch(e){alert('Upload failed: '+(e&&e.message?e.message:e))}
-};
-window.dishPhotoDel=async function(id){
-  if(!confirm('Remove this photo? The menu will show the emoji again.'))return;
-  await api('dish_photo_delete',{menu_item_id:id});
-  closeDlg();toast('Photo removed');nav('photos');
-};
 
 // ---------- Reports ----------
 function reports(){ Report.render(M); }

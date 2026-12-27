@@ -758,7 +758,7 @@ case 'order_reverse': {
 // Stored on disk as dish/<menu_item_id>.webp, never in the database, so there is
 // no schema change and a missing file simply falls back to the item's emoji.
 case 'dish_photo_save': {
-  $me = require_role('admin','accounts');
+  $me = require_role('admin');
   $b  = body();
   $id = (int)($b['menu_item_id'] ?? 0);
   $data = (string)($b['data'] ?? '');
@@ -785,7 +785,7 @@ case 'dish_photo_save': {
   json_out(['ok'=>true,'url'=>'dish/'.$id.'.'.$ext,'kb'=>round(strlen($raw)/1024,1)]);
 }
 case 'dish_photo_delete': {
-  $me = require_role('admin','accounts');
+  $me = require_role('admin');
   $id = (int)(body()['menu_item_id'] ?? 0);
   if (!$id) fail('Menu item required');
   $gone = false;
@@ -1020,9 +1020,9 @@ case 'audit_list': {
   json_out(['ok'=>true,'rows'=>$rows]);
 }
 
-// ---------- Complimentary allocations (admin + accounts) ----------
+// ---------- Complimentary allocations (admin only since 27 Dec 2026) ----------
 case 'comp_list': {
-  require_role('admin','accounts');
+  require_role('admin');
   $rows = db()->query("SELECT ca.id,ca.customer_id,cu.name customer,ca.menu_item_id,m.name item,ci.icon AS emoji,
       ca.qty_allowed,
       CASE WHEN ca.repeat_daily=1 AND (ca.used_on IS NULL OR ca.used_on < CURDATE()) THEN 0 ELSE ca.qty_used END AS qty_used,
@@ -1040,7 +1040,7 @@ case 'comp_list': {
   json_out(['ok'=>true,'rows'=>$rows]);
 }
 case 'comp_save': {
-  $me = require_role('admin','accounts');
+  $me = require_role('admin');
   $b=body(); $id=(int)($b['id']??0);
   $qty=(int)($b['qty_allowed']??0); $exp=trim((string)($b['expiry_date']??''));
   if ($qty<1 || $qty>100) fail('Quantity limit must be 1–100');
@@ -1098,7 +1098,7 @@ case 'comp_save': {
   json_out(['ok'=>true,'created'=>$made,'skipped'=>$skipped]);
 }
 case 'comp_remove': {
-  $me = require_role('admin','accounts');
+  $me = require_role('admin');
   $id=(int)(body()['id']??0);
   $st=db()->prepare("SELECT ca.*,cu.name customer,m.name item FROM complimentary_allocations ca
                      JOIN users cu ON cu.id=ca.customer_id JOIN menu_items m ON m.id=ca.menu_item_id WHERE ca.id=?");
