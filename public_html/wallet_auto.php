@@ -1,192 +1,154 @@
 <?php
 // ============================================================================
-//  ZAS Canteen — automatic weekly wallet top-up
+//  ZAS Canteen — weekly wallet amount
 // ============================================================================
-//  A standing instruction an admin sets up once: "every Monday, put PKR 2,000
-//  in Ali's wallet", or "every Friday, bring every customer up to PKR 1,000".
-//  Manual top-up is untouched and still works exactly as it did.
+//  A plan an admin sets up once: "every Friday, Ali starts the week with
+//  PKR 2,000", or the same for every customer.
 //
-//  THE ONE RULE THIS FILE EXISTS TO KEEP: nobody is ever paid twice for the
-//  same week. That is not left to careful code — every payment writes a row in
-//  wallet_auto_runs under a UNIQUE key of (rule, customer, week), so a second
-//  attempt is refused by the database itself, whether it comes a second later
-//  from another browser or a month later from a cron job.
+//  EACH WEEK STARTS FRESH (owner, 27 Dec 2026). Whatever is left from the old
+//  week is cleared and the wallet becomes exactly the planned amount. Nothing
+//  is carried forward, and a week somebody was away does not add up: they get
+//  one week's amount, not two. That includes money an admin added by hand
+//  during the week; it lasts until the next week starts.
 //
-//  Nothing here is reachable from the web: it is a library. extras_api.php
-//  offers it to the admin screen, and tools/run_autotopup.php runs it from
-//  the command line or a Cloudways cron job.
+//  Manual top-up works beside this at any time, admin only.
+//
+//  Clearing money is not something to do by surprise, so:
+//    * a plan does nothing before its start_on date, which is always the next
+//      time its day comes round, never the middle of a week;
+//    * a customer's own plan wins over the "all customers" one;
+//    * card workers (users.zas_emp_id) are never included. Their food goes on
+//      ZAS pay and their canteen wallet is meant to stay at zero;
+//    * one customer cannot be started twice in the same week. The person's row
+//      is locked first, and UNIQUE (customer_id, week_key) backs that up.
+//
+//  This is a library; opening it in a browser shows nothing.
 // ============================================================================
 
 require_once __DIR__ . '/lib.php';
 
-/**
- * The date of a rule's own weekday, in the week we are in now.
- *
- * A rule for Friday, read on a Sunday, belongs to the Friday just gone. Read
- * on a Thursday, it belongs to the Friday a week ago — which was already paid,
- * so nothing happens. That is what keeps "once a week" honest without storing
- * a schedule.
- *
- * @param int $dow 1 = Monday ... 7 = Sunday
- */
+/** The date this week began, for a plan on this weekday (1 = Mon … 7 = Sun). */
 function wauto_week_key(int $dow, ?int $now = null): string {
   $now  = $now ?? time();
-  $back = ((int)date('N', $now) - $dow + 7) % 7;      // days since that weekday
+  $back = ((int)date('N', $now) - $dow + 7) % 7;
   return date('Y-m-d', strtotime("-$back days", $now));
 }
 
-/** Is anything set up at all? One count on a tiny table — cheap enough to ask
- *  on an ordinary page load, and it answers no on almost every canteen. */
-function wauto_any(): bool {
-  static $any = null;
-  if ($any !== null) return $any;
-  try {
-    return $any = (bool)db()->query('SELECT 1 FROM wallet_auto WHERE active = 1 LIMIT 1')->fetchColumn();
-  } catch (Throwable $e) {
-    return $any = false;        // migration not run yet: simply nothing to do
-  }
+/** The next date this weekday falls on. Today counts unless $afterToday. */
+function wauto_next_day(int $dow, bool $afterToday = false, ?int $now = null): string {
+  $now = $now ?? time();
+  $fwd = ($dow - (int)date('N', $now) + 7) % 7;
+  if ($fwd === 0 && $afterToday) $fwd = 7;
+  return date('Y-m-d', strtotime("+$fwd days", $now));
 }
 
 /**
- * Pay whatever is owed and not yet paid.
+ * Start the week for everybody whose week has come round and has not been
+ * started yet. One small query when no plan exists, one per plan otherwise.
+ * Never throws: a wallet plan must not stop a dish being sold.
  *
- * Safe to call as often as you like: on an ordinary request it does one small
- * query and returns. Never throws — a wallet top-up must not be the thing that
- * takes a page down — and a failure on one customer does not stop the rest.
- *
- * @return array{paid:int, total:float, skipped:int, rules:int, errors:list<string>}
+ * @param bool $early start this week now even if a plan has not reached its
+ *                    start date yet (the admin's "Start this week now")
+ * @return array{paid:int,total:float,cleared:float,rules:int,errors:list<string>}
  */
-function wauto_run(?int $now = null, ?int $actorId = null): array {
-  $out = ['paid' => 0, 'total' => 0.0, 'skipped' => 0, 'rules' => 0, 'errors' => []];
-  if (!wauto_any()) return $out;
-
+function wauto_run(?int $actorId = null, bool $early = false, ?int $now = null): array {
+  $out = ['paid' => 0, 'total' => 0.0, 'cleared' => 0.0, 'rules' => 0, 'errors' => []];
   $now = $now ?? time();
-  $d   = db();
-
   try {
-    $rules = $d->query('SELECT * FROM wallet_auto WHERE active = 1 ORDER BY id')->fetchAll();
+    $d = db();
+    // A customer's own plan before the "all customers" one.
+    $rules = $d->query('SELECT * FROM wallet_auto WHERE active = 1 ORDER BY customer_id IS NULL, id')->fetchAll();
   } catch (Throwable $e) {
-    $out['errors'][] = 'could not read the rules: ' . $e->getMessage();
-    return $out;
+    return $out;                      // migration not run yet: nothing to do
   }
 
+  $today = date('Y-m-d', $now);
   foreach ($rules as $r) {
-    $week = wauto_week_key((int)$r['day_of_week'], $now);
     $out['rules']++;
+    $week = wauto_week_key((int)$r['day_of_week'], $now);
+    if (!$early && $week < $r['start_on']) continue;
 
-    // Who this rule is for. No customer id means everyone active, so somebody
-    // taken on last week is included without the rule being touched.
     try {
-      if ($r['customer_id'] === null) {
-        $people = $d->query("SELECT id, wallet FROM users WHERE role = 'customer' AND status = 'active'")->fetchAll();
+      $sql = "SELECT u.id FROM users u
+               WHERE u.role = 'customer' AND u.status = 'active' AND u.zas_emp_id IS NULL
+                 AND NOT EXISTS (SELECT 1 FROM wallet_auto_runs x
+                                  WHERE x.customer_id = u.id AND x.week_key >= ?)";
+      $arg = [$week];
+      if ($r['customer_id'] !== null) {
+        $sql .= ' AND u.id = ?';
+        $arg[] = (int)$r['customer_id'];
       } else {
-        $st = $d->prepare("SELECT id, wallet FROM users WHERE id = ? AND role = 'customer' AND status = 'active'");
-        $st->execute([(int)$r['customer_id']]);
-        $people = $st->fetchAll();
+        // Leave out anyone with a plan of their own, once that plan has begun.
+        $sql .= ' AND NOT EXISTS (SELECT 1 FROM wallet_auto o
+                                   WHERE o.customer_id = u.id AND o.active = 1 AND o.start_on <= ?)';
+        $arg[] = $early ? '9999-12-31' : $today;
       }
+      $st = $d->prepare($sql);
+      $st->execute($arg);
+      $ids = $st->fetchAll(PDO::FETCH_COLUMN);
     } catch (Throwable $e) {
-      $out['errors'][] = 'rule ' . $r['id'] . ': ' . $e->getMessage();
+      $out['errors'][] = 'plan ' . $r['id'] . ': ' . $e->getMessage();
       continue;
     }
 
-    foreach ($people as $p) {
-      $cid = (int)$p['id'];
-      $res = wauto_pay($d, (int)$r['id'], $cid, (float)$r['amount'], (string)$r['mode'],
-                       $week, (string)($r['note'] ?? ''), $actorId);
-      if ($res === 'paid')      { $out['paid']++; }      // the amount is read back below
-      elseif ($res === 'done')  { $out['skipped']++; }
-      else                      { $out['errors'][] = "customer $cid: $res"; }
+    foreach ($ids as $cid) {
+      try {
+        $old = wauto_start_week($d, $r, (int)$cid, $week, $actorId);
+        if ($old === null) continue;          // somebody else just did it
+        $out['paid']++;
+        $out['total']   += (float)$r['amount'];
+        $out['cleared'] += max(0.0, $old);
+      } catch (Throwable $e) {
+        if ($d->inTransaction()) $d->rollBack();
+        $out['errors'][] = "customer $cid: " . $e->getMessage();
+      }
     }
   }
-  // The amounts are read back rather than summed above, so the figure shown is
-  // what the ledger actually holds and not what we believe we wrote.
-  if ($out['paid'] > 0) {
-    try {
-      $st = $d->prepare('SELECT COALESCE(SUM(amount),0) FROM wallet_auto_runs WHERE ran_at >= ?');
-      $st->execute([date('Y-m-d H:i:s', $now - 5)]);
-      $out['total'] = (float)$st->fetchColumn();
-    } catch (Throwable $e) { /* the count is still right */ }
-  }
+  foreach ($out['errors'] as $e) error_log('weekly wallet: ' . $e);
   return $out;
 }
 
 /**
- * One customer, one rule, one week. Returns 'paid', 'done' (already had it),
- * or a message explaining why not.
+ * One customer's new week: clear what is left, then put in the planned amount.
+ * All in one transaction, so it either happens completely or not at all.
+ * @return float|null the old balance, or null if this week was already started
  */
-function wauto_pay(PDO $d, int $ruleId, int $cid, float $amount, string $mode,
-                   string $week, string $note, ?int $actorId): string {
-  try {
-    $d->beginTransaction();
+function wauto_start_week(PDO $d, array $rule, int $cid, string $week, ?int $actorId): ?float {
+  $amount = round((float)$rule['amount'], 2);
+  $d->beginTransaction();
 
-    // Claim the week FIRST. If this row already exists the unique key refuses
-    // it and we stop here, having touched no money. Claiming before paying is
-    // what makes a crash halfway through safe: the worst case is a claimed
-    // week with no payment, which is visible, rather than a payment nobody
-    // recorded, which is not.
-    $ins = $d->prepare('INSERT INTO wallet_auto_runs (rule_id, customer_id, week_key, amount) VALUES (?,?,?,0)');
-    try {
-      $ins->execute([$ruleId, $cid, $week]);
-    } catch (PDOException $e) {
-      $d->rollBack();
-      if ((string)$e->getCode() === '23000') return 'done';   // already paid this week
-      throw $e;
-    }
-    $runId = (int)$d->lastInsertId();
+  // The person first. An order or a manual top-up locks this same row, so
+  // nothing can slip in between reading the balance and replacing it.
+  $st = $d->prepare('SELECT wallet FROM users WHERE id = ? FOR UPDATE');
+  $st->execute([$cid]);
+  $bal = $st->fetchColumn();
+  $st = $d->prepare('SELECT 1 FROM wallet_auto_runs WHERE customer_id = ? AND week_key >= ? LIMIT 1');
+  $st->execute([$cid, $week]);
+  if ($bal === false || $st->fetchColumn()) { $d->rollBack(); return null; }
+  $bal = round((float)$bal, 2);
 
-    // Lock the person's row, then work out what they are actually owed.
-    $st = $d->prepare('SELECT wallet FROM users WHERE id = ? FOR UPDATE');
-    $st->execute([$cid]);
-    $bal = $st->fetchColumn();
-    if ($bal === false) { $d->rollBack(); return 'no such customer'; }
+  $d->prepare('INSERT INTO wallet_auto_runs (rule_id, customer_id, week_key, amount, cleared) VALUES (?,?,?,?,?)')
+    ->execute([(int)$rule['id'], $cid, $week, $amount, max(0.0, $bal)]);
+  $d->prepare('UPDATE users SET wallet = ? WHERE id = ?')->execute([$amount, $cid]);
 
-    $give = $mode === 'upto' ? max(0.0, $amount - (float)$bal) : $amount;
-    $give = round($give, 2);
-
-    if ($give > 0) {
-      $d->prepare('UPDATE users SET wallet = wallet + ? WHERE id = ?')->execute([$give, $cid]);
-      // The same ledger the manual top-up writes to, so the money shows up in
-      // every existing report and on the customer's own history with no change
-      // to any of them.
-      $d->prepare('INSERT INTO wallet_topups (customer_id, amount, type, note, created_by) VALUES (?,?,?,?,?)')
-        ->execute([$cid, $give, 'topup',
-                   'Automatic weekly' . ($note !== '' ? ' — ' . $note : '') . ' (' . $week . ')',
-                   $actorId]);
-    }
-    $d->prepare('UPDATE wallet_auto_runs SET amount = ? WHERE id = ?')->execute([$give, $runId]);
-
-    $d->commit();
-    if ($give > 0) cache_bump('users');
-    return 'paid';
-  } catch (Throwable $e) {
-    if ($d->inTransaction()) $d->rollBack();
-    return $e->getMessage();
-  }
+  // Two plain lines in the customer's ledger, so the statement still adds up
+  // and anybody asking where the old money went can see it.
+  $log = $d->prepare('INSERT INTO wallet_topups (customer_id, amount, type, note, created_by) VALUES (?,?,?,?,?)');
+  if ($bal > 0) $log->execute([$cid, $bal, 'deduct', 'Weekly: old balance cleared', $actorId]);
+  $log->execute([$cid, $bal < 0 ? round($amount - $bal, 2) : $amount, 'topup',
+                 'Weekly amount, week from ' . date('j M Y', strtotime($week)), $actorId]);
+  $d->commit();
+  return $bal;
 }
 
-/**
- * What a rule will do next, for the admin screen: when it last paid and when
- * it is next due, in plain words.
- * @return array{last:?string, next:string, due_now:bool}
- */
+/** When a plan last ran and when it runs next, for the admin screen. */
 function wauto_when(array $rule, ?int $now = null): array {
-  $now  = $now ?? time();
   $week = wauto_week_key((int)$rule['day_of_week'], $now);
-  $last = null;
-  try {
-    $st = $d2 = db()->prepare('SELECT MAX(ran_at) FROM wallet_auto_runs WHERE rule_id = ?');
-    $st->execute([(int)$rule['id']]);
-    $last = $st->fetchColumn() ?: null;
-  } catch (Throwable $e) { /* no runs table yet */ }
-
-  // Due now if this week's turn has arrived and nobody has been paid for it.
-  $dueNow = false;
-  try {
-    $st = db()->prepare('SELECT 1 FROM wallet_auto_runs WHERE rule_id = ? AND week_key = ? LIMIT 1');
-    $st->execute([(int)$rule['id'], $week]);
-    $dueNow = !$st->fetchColumn();
-  } catch (Throwable $e) { /* ignore */ }
-
-  $next = $dueNow ? 'now' : date('D j M', strtotime($week . ' +7 days'));
-  return ['last' => $last, 'next' => $next, 'due_now' => $dueNow && (int)$rule['active'] === 1];
+  $st = db()->prepare('SELECT MAX(ran_at) AS last, MAX(week_key) AS wk FROM wallet_auto_runs WHERE rule_id = ?');
+  $st->execute([(int)$rule['id']]);
+  $r = $st->fetch();
+  $next = date('Y-m-d', strtotime($week . ' +7 days'));
+  if ($rule['start_on'] > $week)                             $next = max($rule['start_on'], $r['wk'] ? date('Y-m-d', strtotime($r['wk'] . ' +7 days')) : '');
+  elseif ($r['wk'] === null || $r['wk'] < $week)             $next = $week;      // due, waiting for the next use
+  return ['last' => $r['last'], 'next' => $next, 'due_now' => (int)$rule['active'] === 1 && $next <= date('Y-m-d', $now ?? time())];
 }

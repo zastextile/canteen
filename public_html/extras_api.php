@@ -10,7 +10,8 @@
 //    pop     how well each dish sells, so any screen can order its list by it
 //    faces   which worker's face belongs to which order in the queue
 //    face    that face, off this server's disk
-//    auto_*  the admin's standing weekly wallet top-ups
+//    auto_*  the admin's weekly wallet plans
+//    access_*  which customers accounts may work with, set by admin
 //
 //  Delete this file and undo the handful of calls in sales.php, customer.php
 //  and kiosk.php, and the canteen is exactly as it was.
@@ -37,7 +38,7 @@
 // ============================================================================
 
 require_once __DIR__ . '/zas_link.php';     // which requires lib.php; brings the face cache
-require_once __DIR__ . '/wallet_auto.php';  // the standing weekly wallet top-ups
+require_once __DIR__ . '/wallet_auto.php';  // the weekly wallet plans
 
 const TOPUP_MAX = 5;   // most the counter may add in one press
 
@@ -67,38 +68,26 @@ function pop_ranks(): array {
 
 $a = $_GET['a'] ?? '';
 // Reads, fetched with a plain GET and so without a CSRF token. Each one still
-// checks the role; auto_list is admin-only like the rest of its family.
-$READ = ['stock', 'faces', 'face', 'pop', 'auto_list'];
+// checks the role; auto_list and access_list are admin-only.
+$READ = ['stock', 'faces', 'face', 'pop', 'auto_list', 'access_list'];
 if (!in_array($a, $READ, true)) check_csrf();
-
-// Pay any weekly top-up that has come due. This sits here because 'pop' is
-// asked for by the sale screen and by every customer opening the menu, so the
-// money lands as soon as anyone uses the canteen on or after the chosen day —
-// no cron job needed, though tools/run_autotopup.php is there for one.
-//
-// It costs one indexed look on a tiny table when nothing is set up, which is
-// the usual case, and it can never pay twice. It never throws: a wallet rule
-// must not be the thing that stops a dish being sold.
-if ($a === 'pop' || $a === 'stock') {
-  try { wauto_run(); } catch (Throwable $e) { error_log('auto top-up: ' . $e->getMessage()); }
-}
 
 switch ($a) {
 
 // ---------------------------------------------------------------------------
-//  THE STANDING WEEKLY WALLET TOP-UPS — admin only, every one of them.
-//
-//  A rule says: this customer (or everyone), this much, this weekday, add it
-//  or bring them up to it. The paying itself lives in wallet_auto.php, which
-//  is also what the cron job and the admin's "Run now" button call, so there
-//  is one way money is moved and not three.
+//  THE WEEKLY WALLET PLANS — admin only, every one of them.
+//  A plan says who, which day and how much. What it does is in wallet_auto.php.
 // ---------------------------------------------------------------------------
 case 'auto_list': {
   require_role('admin');
-  $rows = db()->query("SELECT a.*, u.name AS customer_name
-                         FROM wallet_auto a
-                         LEFT JOIN users u ON u.id = a.customer_id
-                        ORDER BY a.active DESC, a.id")->fetchAll();
+  try {
+    $rows = db()->query("SELECT a.*, u.name AS customer_name
+                           FROM wallet_auto a LEFT JOIN users u ON u.id = a.customer_id
+                          ORDER BY a.active DESC, a.customer_id IS NOT NULL, a.id")->fetchAll();
+  } catch (PDOException $e) {
+    fail($e->getCode() === '42S02' ? 'the tables are not there yet, run migration_wallet_auto.sql in Database Manager'
+                                   : 'database error', 500);
+  }
   foreach ($rows as &$r) {
     $r['who']    = $r['customer_id'] === null ? 'All customers' : (string)$r['customer_name'];
     $r['amount'] = (float)$r['amount'];
@@ -106,81 +95,133 @@ case 'auto_list': {
     $r += wauto_when($r);
   }
   unset($r);
-  // Everyone who could be picked, with what they hold now.
+  // Card workers are left out: their food goes on ZAS pay, not on a wallet.
   $cust = db()->query("SELECT id, name, wallet FROM users
-                        WHERE role = 'customer' AND status = 'active' ORDER BY name")->fetchAll();
-  json_out(['ok' => true, 'rows' => $rows, 'customers' => $cust, 'today' => (int)date('N')]);
+                        WHERE role = 'customer' AND status = 'active' AND zas_emp_id IS NULL ORDER BY name")->fetchAll();
+  $starts = [];
+  for ($i = 1; $i <= 7; $i++) $starts[$i] = wauto_next_day($i);
+  json_out(['ok' => true, 'rows' => $rows, 'customers' => $cust, 'today' => date('Y-m-d'), 'starts' => $starts]);
 }
 
 case 'auto_save': {
-  $me = require_role('admin');
+  $me   = require_role('admin');
   $b    = body();
   $id   = (int)($b['id'] ?? 0);
   $all  = !empty($b['all_customers']);
   $cid  = $all ? null : (int)($b['customer_id'] ?? 0);
   $amt  = round((float)($b['amount'] ?? 0), 2);
-  $mode = ($b['mode'] ?? 'add') === 'upto' ? 'upto' : 'add';
-  $dow  = (int)($b['day_of_week'] ?? 1);
-  $note = trim((string)($b['note'] ?? '')) ?: null;
+  $dow  = (int)($b['day_of_week'] ?? 0);
+  $note = mb_substr(trim((string)($b['note'] ?? '')), 0, 200) ?: null;
 
-  if ($amt <= 0)                 fail('Give an amount above zero');
-  if ($amt > 1000000)            fail('That amount looks wrong — check it');
-  if ($dow < 1 || $dow > 7)      fail('Pick a day of the week');
-  if (!$all && $cid < 1)         fail('Pick a customer, or choose all of them');
+  if ($amt <= 0)            fail('Give an amount above zero');
+  if ($amt > 1000000)       fail('That amount looks wrong, please check it');
+  if ($dow < 1 || $dow > 7) fail('Pick a day of the week');
   if (!$all) {
-    $c = db()->prepare("SELECT id FROM users WHERE id = ? AND role = 'customer' AND status = 'active'");
+    $c = db()->prepare("SELECT 1 FROM users WHERE id = ? AND role = 'customer' AND status = 'active' AND zas_emp_id IS NULL");
     $c->execute([$cid]);
-    if (!$c->fetch()) fail('No such customer');
+    if (!$c->fetchColumn()) fail('Pick a customer, or choose all of them');
   }
+  // One plan each. Two for the same person would be two answers to one question.
+  $c = db()->prepare('SELECT 1 FROM wallet_auto WHERE customer_id <=> ? AND id <> ?');
+  $c->execute([$cid, $id]);
+  if ($c->fetchColumn()) fail(($all ? 'There is already a plan for all customers' : 'This customer already has a plan') . ', edit that one');
 
+  $start = wauto_next_day($dow);
   if ($id > 0) {
-    db()->prepare('UPDATE wallet_auto SET customer_id=?, amount=?, mode=?, day_of_week=?, note=? WHERE id=?')
-        ->execute([$cid, $amt, $mode, $dow, $note, $id]);
+    $c = db()->prepare('SELECT * FROM wallet_auto WHERE id = ?');
+    $c->execute([$id]);
+    $was = $c->fetch();
+    if (!$was) fail('That plan is no longer there');
+    // Only a change of day or person moves the start. A new amount simply
+    // applies from the next week, and this week is left as it is.
+    if ((int)$was['day_of_week'] === $dow && $was['customer_id'] == $cid) $start = $was['start_on'];
+    db()->prepare('UPDATE wallet_auto SET customer_id=?, amount=?, day_of_week=?, start_on=?, note=? WHERE id=?')
+        ->execute([$cid, $amt, $dow, $start, $note, $id]);
   } else {
-    db()->prepare('INSERT INTO wallet_auto (customer_id, amount, mode, day_of_week, note, created_by) VALUES (?,?,?,?,?,?)')
-        ->execute([$cid, $amt, $mode, $dow, $note, (int)$me['id']]);
+    db()->prepare('INSERT INTO wallet_auto (customer_id, amount, day_of_week, start_on, note, created_by) VALUES (?,?,?,?,?,?)')
+        ->execute([$cid, $amt, $dow, $start, $note, (int)$me['id']]);
     $id = (int)db()->lastInsertId();
   }
-  audit((int)$me['id'], $me['name'],
-        'Weekly top-up rule: ' . ($all ? 'all customers' : 'customer ' . $cid) . ' ' . CURRENCY . ' ' . $amt
-        . ' (' . $mode . ', day ' . $dow . ')', 'wallet_auto', $id, null);
-  json_out(['ok' => true, 'id' => $id]);
+  audit((int)$me['id'], $me['name'], 'Weekly wallet plan: ' . ($all ? 'all customers' : 'customer ' . $cid)
+        . ' ' . CURRENCY . ' ' . $amt . ' from ' . $start, 'wallet_auto', $id, null);
+  json_out(['ok' => true, 'id' => $id, 'start_on' => $start]);
 }
 
 case 'auto_toggle': {
   $me = require_role('admin');
   $id = (int)(body()['id'] ?? 0);
-  if ($id < 1) fail('Which rule?');
-  db()->prepare('UPDATE wallet_auto SET active = 1 - active WHERE id = ?')->execute([$id]);
-  $on = (int)db()->query('SELECT active FROM wallet_auto WHERE id = ' . $id)->fetchColumn();
-  audit((int)$me['id'], $me['name'], 'Weekly top-up rule ' . ($on ? 'switched on' : 'switched off'),
-        'wallet_auto', $id, null);
+  $c  = db()->prepare('SELECT * FROM wallet_auto WHERE id = ?');
+  $c->execute([$id]);
+  $r  = $c->fetch();
+  if (!$r) fail('That plan is no longer there');
+  $on = (int)$r['active'] === 1 ? 0 : 1;
+  // Switched back on, it waits for its next day instead of clearing wallets now.
+  db()->prepare('UPDATE wallet_auto SET active = ?, start_on = ? WHERE id = ?')
+      ->execute([$on, $on ? wauto_next_day((int)$r['day_of_week']) : $r['start_on'], $id]);
+  audit((int)$me['id'], $me['name'], 'Weekly wallet plan switched ' . ($on ? 'on' : 'off'), 'wallet_auto', $id, null);
   json_out(['ok' => true, 'active' => $on]);
 }
 
 case 'auto_delete': {
   $me = require_role('admin');
   $id = (int)(body()['id'] ?? 0);
-  if ($id < 1) fail('Which rule?');
-  // The rule goes; what it has already paid stays in wallet_auto_runs and in
-  // the wallet ledger, because that is money that really moved.
+  // The plan goes. What it already did stays in the ledger: that money moved.
   db()->prepare('DELETE FROM wallet_auto WHERE id = ?')->execute([$id]);
-  audit((int)$me['id'], $me['name'], 'Weekly top-up rule removed', 'wallet_auto', $id, null);
+  audit((int)$me['id'], $me['name'], 'Weekly wallet plan removed', 'wallet_auto', $id, null);
   json_out(['ok' => true]);
 }
 
-// Pay anything owed right now. The same call the cron job makes, so the button
-// is a real run and not a rehearsal — and because a week already paid is
-// refused by the database, pressing it twice costs nothing.
+// Start this week now, without waiting for the day. Anyone whose week has
+// already started is left alone, so pressing it twice changes nothing.
 case 'auto_run': {
   $me = require_role('admin');
-  $r  = wauto_run(null, (int)$me['id']);
-  if ($r['paid'] > 0) {
-    audit((int)$me['id'], $me['name'],
-          'Weekly top-up run by hand: ' . $r['paid'] . ' paid, ' . CURRENCY . ' ' . $r['total'],
-          'wallet_auto', 0, null);
-  }
+  $r  = wauto_run((int)$me['id'], true);
+  if ($r['paid'] > 0)
+    audit((int)$me['id'], $me['name'], 'Weekly wallet started by hand: ' . $r['paid'] . ' customers, '
+          . CURRENCY . ' ' . $r['cleared'] . ' cleared, ' . CURRENCY . ' ' . $r['total'] . ' given', 'wallet_auto', 0, null);
   json_out(['ok' => true] + $r);
+}
+
+// ---------------------------------------------------------------------------
+//  WHICH CUSTOMERS ACCOUNTS MAY WORK WITH — set by admin. api.php enforces it.
+// ---------------------------------------------------------------------------
+case 'access_list': {
+  require_role('admin');
+  try {
+    $rows = db()->query("SELECT u.id, u.name, u.username, u.wallet, (a.customer_id IS NOT NULL) AS allowed, COALESCE(a.can_topup,0) AS can_topup
+                           FROM users u LEFT JOIN accounts_customers a ON a.customer_id = u.id
+                          WHERE u.role = 'customer' AND u.status = 'active' AND u.zas_emp_id IS NULL ORDER BY u.name")->fetchAll();
+  } catch (PDOException $e) {
+    fail($e->getCode() === '42S02' ? 'the tables are not there yet, run migration_wallet_auto.sql in Database Manager'
+                                   : 'database error', 500);
+  }
+  json_out(['ok' => true, 'rows' => $rows]);
+}
+
+// The whole list as ticked on the screen replaces the old one, in one step.
+case 'access_save': {
+  $me  = require_role('admin');
+  $b   = body();
+  $top = array_flip(array_map('intval', (array)($b['topup'] ?? [])));
+  $ids = array_unique(array_merge(array_map('intval', (array)($b['allowed'] ?? [])), array_keys($top)));
+  $ok  = db()->query("SELECT id FROM users WHERE role = 'customer' AND zas_emp_id IS NULL")->fetchAll(PDO::FETCH_COLUMN);
+  $ids = array_values(array_intersect($ids, array_map('intval', $ok)));
+  $d = db();
+  $d->beginTransaction();
+  try {
+    $d->exec('DELETE FROM accounts_customers');
+    $st = $d->prepare('INSERT INTO accounts_customers (customer_id, can_topup) VALUES (?,?)');
+    foreach ($ids as $i) $st->execute([$i, isset($top[$i]) ? 1 : 0]);
+    $d->commit();
+  } catch (Throwable $e) {
+    if ($d->inTransaction()) $d->rollBack();
+    error_log('accounts access: ' . $e->getMessage());
+    fail('Could not save, nothing was changed', 500);
+  }
+  $n = count(array_intersect($ids, array_keys($top)));
+  audit((int)$me['id'], $me['name'], 'Accounts access: ' . count($ids) . ' customers allowed, ' . $n . ' with top-up',
+        'accounts_customers', null, null);
+  json_out(['ok' => true, 'allowed' => count($ids), 'topup' => $n]);
 }
 
 // ---------------------------------------------------------------------------

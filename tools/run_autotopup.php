@@ -1,16 +1,12 @@
 <?php
 /**
- * Pay the weekly wallet top-ups that have come due. For a Cloudways cron job,
- * or to run by hand from SSH:
+ * Start the week for every weekly wallet plan that has come round. Optional.
+ * The canteen does this by itself the moment anyone looks at or spends wallet
+ * money; a cron job only tidies up a day when nobody opens the app.
  *
- *     php ~/applications/zfpvkgkjhr/public_html/../tools/run_autotopup.php
+ * Put this file in the home folder, not in public_html, and run:
  *
- * Nothing breaks if it never runs: the canteen also pays a due top-up the next
- * time anyone opens the sale screen or a customer opens the menu. A cron job
- * only makes the timing tidy on a day nobody uses the app.
- *
- * Safe to run as often as you like, including twice at the same moment: a week
- * that has already been paid is refused by the database, not by this script.
+ *     php ~/run_autotopup.php
  */
 declare(strict_types=1);
 
@@ -39,14 +35,7 @@ if ($pub === null) {
 require $pub . '/wallet_auto.php';
 
 $r = wauto_run();
-$when = date('Y-m-d H:i');
-
-if ($r['rules'] === 0)  { echo "$when  nothing is set up\n"; exit(0); }
-if ($r['paid'] === 0 && !$r['errors']) {
-  echo "$when  nothing due ({$r['rules']} rule(s), {$r['skipped']} already paid this week)\n";
-  exit(0);
-}
-echo "$when  paid {$r['paid']}, total " . number_format($r['total'], 2)
-   . ", already paid {$r['skipped']}\n";
+echo date('Y-m-d H:i'), "  {$r['paid']} started, ", number_format($r['cleared'], 2), ' cleared, ',
+     number_format($r['total'], 2), " given ({$r['rules']} plan(s))\n";
 foreach ($r['errors'] as $e) fwrite(STDERR, "  problem: $e\n");
 exit($r['errors'] ? 1 : 0);

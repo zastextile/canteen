@@ -1,49 +1,59 @@
 -- ===========================================================================
---  Automatic weekly wallet top-up
+--  Weekly wallet amount, and which customers accounts may work with
 -- ===========================================================================
---  ADDS ONLY. No existing table, column or row is changed, so this is safe to
---  run while the canteen is being used. Running it twice does nothing the
---  second time.
+--  ADDS ONLY: three new tables. No existing table, column or row is changed, so
+--  this is safe to run while the canteen is being used, and running it twice
+--  does nothing the second time.
 --
---  Two tables:
---    wallet_auto       the standing instructions an admin sets up
---    wallet_auto_runs  what has actually been paid out, one row per customer
---                      per week per rule
+--    wallet_auto       the plans an admin sets up
+--    wallet_auto_runs  one row per customer per week, once it has been given
+--    accounts_customers  the customers admin has allowed for accounts
 --
---  The UNIQUE key on wallet_auto_runs is the important part: it is what makes
---  a double payment impossible. Two people opening the app in the same second
---  cannot both credit the same customer for the same week, because the second
---  insert is refused by the database rather than by any code of ours.
+--  The UNIQUE key on (customer_id, week_key) means the database itself refuses
+--  to start the same week twice for the same customer, whichever plan asks.
 -- ===========================================================================
 
 CREATE TABLE IF NOT EXISTS `wallet_auto` (
   `id`          int(11)        NOT NULL AUTO_INCREMENT,
-  -- NULL means every active customer, including anyone added later.
+  -- NULL means every active canteen customer, including anyone added later.
   `customer_id` int(11)        DEFAULT NULL,
+  -- What the wallet is set to at the start of each week.
   `amount`      decimal(10,2)  NOT NULL,
-  -- add  : put this much in every week
-  -- upto : bring the balance up to this much, pay nothing if already above
-  `mode`        enum('add','upto') NOT NULL DEFAULT 'add',
-  -- 1 = Monday ... 7 = Sunday, the same numbering the Complimentary screen uses
+  -- 1 = Monday ... 7 = Sunday, as on the Complimentary screen
   `day_of_week` tinyint(1)     NOT NULL DEFAULT 1,
+  -- Nothing happens before this date, so saving a plan never clears a wallet
+  -- in the middle of a week.
+  `start_on`    date           NOT NULL,
   `active`      tinyint(1)     NOT NULL DEFAULT 1,
   `note`        varchar(200)   DEFAULT NULL,
   `created_by`  int(11)        DEFAULT NULL,
   `created_at`  datetime       NOT NULL DEFAULT current_timestamp(),
   PRIMARY KEY (`id`),
-  KEY `idx_wallet_auto_live` (`active`,`day_of_week`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_uca1400_ai_ci;
+  KEY `idx_wallet_auto_live` (`active`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE IF NOT EXISTS `wallet_auto_runs` (
   `id`          int(11)       NOT NULL AUTO_INCREMENT,
   `rule_id`     int(11)       NOT NULL,
   `customer_id` int(11)       NOT NULL,
-  -- The date of the rule's own weekday in that week, so one week can be paid
-  -- exactly once however many times anything is opened or refreshed.
+  -- The date that week began.
   `week_key`    date          NOT NULL,
   `amount`      decimal(10,2) NOT NULL,
+  -- What was left over from before and cleared.
+  `cleared`     decimal(10,2) NOT NULL DEFAULT 0.00,
   `ran_at`      datetime      NOT NULL DEFAULT current_timestamp(),
   PRIMARY KEY (`id`),
-  UNIQUE KEY `uniq_wallet_auto_run` (`rule_id`,`customer_id`,`week_key`),
-  KEY `idx_wallet_auto_runs_when` (`ran_at`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_uca1400_ai_ci;
+  UNIQUE KEY `uniq_wallet_auto_week` (`customer_id`,`week_key`),
+  KEY `idx_wallet_auto_runs_rule` (`rule_id`,`week_key`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- ---------------------------------------------------------------------------
+--  Which customers the accounts login may work with. No row = not allowed.
+--  Admin is never limited by this.
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS `accounts_customers` (
+  `customer_id` int(11)    NOT NULL,
+  -- 1 = accounts may also add wallet balance for this customer
+  `can_topup`   tinyint(1) NOT NULL DEFAULT 0,
+  PRIMARY KEY (`customer_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

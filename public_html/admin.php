@@ -76,7 +76,8 @@ dialog label{font-size:12px;color:#8A93A6;letter-spacing:1px;text-transform:uppe
   <a data-s="inventory">🥬 Inventory</a>
   <a data-s="salesstock">🛒 Sales Stock</a>
   <a data-s="wallets">💰 Wallets</a>
-  <a data-s="autotop">🔁 Auto Weekly Top-Up</a>
+  <a data-s="autotop">🔁 Weekly Wallet</a>
+  <a data-s="access">🔑 Accounts Access</a>
   <a data-s="comp">🎁 Complimentary</a>
   <a data-s="reports">📈 Reports</a>
   <a data-s="audit">🕓 Audit Log</a>
@@ -96,7 +97,7 @@ function nav(s){
   document.querySelectorAll('aside a[data-s]').forEach(function(a){a.classList.toggle('on',a.dataset.s===s)});
   ({dash:dash,users:function(){users()},customers:function(){users('customer')},kitchens:kitchens,vendors:vendors,
     items:items,menu:menu,orders:orders,inventory:inventory,salesstock:salesstock,wallets:wallets,
-    autotop:autotop,comp:comp,
+    autotop:autotop,access:access,comp:comp,
     reports:reports,audit:auditLog,account:account})[s]();
 }
 document.querySelectorAll('aside a[data-s]').forEach(function(a){a.onclick=function(){sfx.tick();nav(a.dataset.s)}});
@@ -472,11 +473,10 @@ window.wAdj=function(i,sign){
 };
 window.wGo=async function(id,sign){await api('topup',{customer_id:id,amount:sign*Math.abs(+fq.value),remarks:frm.value});closeDlg();toast('Wallet updated');sfx.chime();nav('wallets')};
 
-// ---------- Auto Weekly Top-Up ----------
-// Standing instructions: "every Monday, put PKR 2,000 in Ali's wallet", or
-// "every Friday bring everyone up to PKR 1,000". Manual top-up above is
-// untouched; this runs alongside it. Its own endpoint, so api.php is not
-// involved, and admin-only on the server as well as in this menu.
+// ---------- Weekly Wallet ----------
+// "Every Friday, start with PKR 1,000." The old balance is cleared and nothing
+// is carried forward. Manual top-up on the Wallets screen works beside it.
+// Its own endpoint, extras_api.php, admin-only on the server too.
 var DAYS=['','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'];
 async function xapi(action,data){
   var init=data?{method:'POST',headers:{'Content-Type':'application/json','X-CSRF':window.CSRF||''},body:JSON.stringify(data)}
@@ -487,40 +487,28 @@ async function xapi(action,data){
   if(!j.ok){toast(j.error||'Error',true);throw new Error(j.error||'error')}
   return j;
 }
+function dayTxt(d){return d===CACHE.autotoday?'today':new Date(d+'T00:00').toLocaleDateString('en-GB',{weekday:'short',day:'numeric',month:'short'})}
 async function autotop(){
-  M.innerHTML='<h1>Auto Weekly Top-Up</h1><div id="tbl">Loading…</div>';
+  M.innerHTML='<h1>Weekly Wallet</h1><div id="tbl">Loading…</div>';
   var j;
   try{ j=await xapi('auto_list') }
-  catch(e){
-    // Say what actually went wrong rather than guessing at it. A missing table
-    // is only one of the reasons this can fail, and blaming the migration when
-    // the real cause is something else sends you looking in the wrong place.
-    var why=String(e&&e.message||e);
-    document.getElementById('tbl').innerHTML='<p style="color:#FF8080">Could not load: '+esc(why)+'</p>'+
-      (/wallet_auto|doesn.t exist|Base table/i.test(why)
-        ? '<p style="color:#8A93A6">That looks like the tables are not there yet — run <b>migration_wallet_auto.sql</b> in Database Manager.</p>' : '');
-    return;
-  }
-  CACHE.auto=j.rows; CACHE.autocust=j.customers;
+  catch(e){ document.getElementById('tbl').innerHTML='<p style="color:#FF8080">Could not load: '+esc(e.message)+'</p>'; return }
+  CACHE.auto=j.rows; CACHE.autocust=j.customers; CACHE.autotoday=j.today; CACHE.autostarts=j.starts;
 
-  var h='<div class="bar"><button class="btn" onclick="autoForm(null)">+ New weekly top-up</button>'+
-        ' <button class="btn ghost" onclick="autoRun()">Run now</button></div>';
-  h+='<p style="color:#8A93A6;margin:0 0 14px">Money is added once a week, on the day you choose. '+
-     'A week already paid is never paid twice, however many times this runs.</p>';
-  if(!j.rows.length){
-    h+='<p style="color:#8A93A6">Nothing set up yet. Everything still works as it does today — '+
-       'use <b>+ New weekly top-up</b> to start one.</p>';
-    document.getElementById('tbl').innerHTML=h; return;
-  }
-  h+='<table><tr><th>Who</th><th>Every</th><th>Amount</th><th>Last paid</th><th>Next</th><th></th></tr>';
+  var on=j.rows.some(function(r){return r.active});
+  var h='<div class="bar"><button class="btn" onclick="autoForm(null)">+ New weekly plan</button>'+
+        (on?' <button class="btn ghost" onclick="autoRun()">Start this week now</button>':'')+'</div>'+
+    '<p style="color:#8A93A6;margin:0 0 14px">Each week the old balance is cleared and the wallet starts again at the planned amount. '+
+    'Need more during the week? Add it by hand in <b>Wallets</b>.</p>';
+  if(!j.rows.length){ document.getElementById('tbl').innerHTML=h+'<p style="color:#8A93A6">No weekly plan yet.</p>'; return }
+  h+='<table><tr><th>Who</th><th>Starts every</th><th>Amount</th><th>Last started</th><th>Next</th><th></th></tr>';
   j.rows.forEach(function(r,i){
-    var amt=(r.mode==='upto'?'up to ':'')+fmt(r.amount);
     h+='<tr'+(r.active?'':' style="opacity:.45"')+'>'+
        '<td>'+esc(r.who||'(removed customer)')+(r.note?'<div style="color:#8A93A6;font-size:12px">'+esc(r.note)+'</div>':'')+'</td>'+
        '<td>'+DAYS[r.day_of_week]+'</td>'+
-       '<td style="font-weight:700">'+amt+'</td>'+
-       '<td>'+(r.last?esc(String(r.last).slice(0,16)):'<span style="color:#8A93A6">never</span>')+'</td>'+
-       '<td>'+(r.due_now?'<span style="color:#FFB020;font-weight:700">due now</span>':esc(r.next))+'</td>'+
+       '<td style="font-weight:700">'+fmt(r.amount)+'</td>'+
+       '<td>'+(r.last?esc(String(r.last).slice(0,16)):'<span style="color:#8A93A6">not yet</span>')+'</td>'+
+       '<td>'+(!r.active?'off':r.due_now?'today':esc(dayTxt(r.next)))+'</td>'+
        '<td style="text-align:right">'+
          '<button class="btn ghost" onclick="autoForm('+i+')">Edit</button> '+
          '<button class="btn ghost" onclick="autoToggle('+r.id+')">'+(r.active?'Switch off':'Switch on')+'</button> '+
@@ -529,44 +517,86 @@ async function autotop(){
   document.getElementById('tbl').innerHTML=h+'</table>';
 }
 window.autoForm=function(i){
-  var r=i===null?{id:0,customer_id:null,amount:'',mode:'add',day_of_week:1,note:''}:CACHE.auto[i];
+  var r=i===null?{id:0,customer_id:null,amount:'',day_of_week:5,note:''}:CACHE.auto[i];
   var all=r.customer_id===null;
-  openDlg('<h3>'+(r.id?'Edit':'New')+' weekly top-up</h3>'+
+  openDlg('<h3>'+(r.id?'Edit':'New')+' weekly plan</h3>'+
     '<div class="row"><label>Who</label><select id="aw" onchange="document.getElementById(\'acwrap\').style.display=this.value===\'all\'?\'none\':\'\'">'+
       '<option value="all"'+(all?' selected':'')+'>All customers</option>'+
       '<option value="one"'+(all?'':' selected')+'>One customer</option></select></div>'+
     '<div class="row" id="acwrap"'+(all?' style="display:none"':'')+'><label>Customer</label><select id="ac">'+
       CACHE.autocust.map(function(c){return '<option value="'+c.id+'"'+(+c.id===+r.customer_id?' selected':'')+'>'+esc(c.name)+' — '+fmt(c.wallet)+'</option>'}).join('')+
       '</select></div>'+
-    '<div class="row"><label>Every</label><select id="ad">'+
+    '<div class="row"><label>Week starts on</label><select id="ad" onchange="autoHint('+(r.id?i:-1)+')">'+
       [1,2,3,4,5,6,7].map(function(d){return '<option value="'+d+'"'+(d===+r.day_of_week?' selected':'')+'>'+DAYS[d]+'</option>'}).join('')+
       '</select></div>'+
-    '<div class="row"><label>How</label><select id="am">'+
-      '<option value="add"'+(r.mode==='add'?' selected':'')+'>Add this much every week</option>'+
-      '<option value="upto"'+(r.mode==='upto'?' selected':'')+'>Bring the balance up to this much</option></select>'+
-      '<div style="color:#8A93A6;font-size:12px;margin-top:4px">“Add” always pays. “Bring up to” pays only the shortfall, and nothing if they are already above it.</div></div>'+
-    '<div class="row"><label>Amount (PKR)</label><input id="aa" type="number" min="1" step="1" value="'+(r.amount||'')+'"></div>'+
+    '<div class="row"><label>Amount each week (PKR)</label><input id="aa" type="number" min="1" step="1" value="'+(r.amount||'')+'"></div>'+
     '<div class="row"><label>Note (optional)</label><input id="an" maxlength="200" value="'+esc(r.note||'')+'"></div>'+
+    '<p id="ah" style="color:#FFB020;font-size:13px;margin:4px 0 14px"></p>'+
     '<div style="display:flex;gap:10px;justify-content:flex-end"><button class="btn ghost" onclick="closeDlg()">Cancel</button>'+
     '<button class="btn" onclick="autoSave('+r.id+')">Save</button></div>');
+  autoHint(r.id?i:-1);
+};
+// Say plainly when wallets will first be cleared, before Save is pressed.
+window.autoHint=function(i){
+  var d=+document.getElementById('ad').value, r=i<0?null:CACHE.auto[i];
+  var when=r&&+r.day_of_week===d?r.next:CACHE.autostarts[d];
+  document.getElementById('ah').textContent='From '+dayTxt(when)+': any balance left is cleared and the wallet starts at this amount, every week.';
 };
 window.autoSave=async function(id){
-  var all=document.getElementById('aw').value==='all';
-  await xapi('auto_save',{id:id,all_customers:all,customer_id:document.getElementById('ac').value,
-    amount:document.getElementById('aa').value,mode:document.getElementById('am').value,
+  await xapi('auto_save',{id:id,all_customers:document.getElementById('aw').value==='all',
+    customer_id:document.getElementById('ac').value,amount:document.getElementById('aa').value,
     day_of_week:document.getElementById('ad').value,note:document.getElementById('an').value});
   closeDlg();toast('Saved');sfx.chime();nav('autotop');
 };
 window.autoToggle=async function(id){await xapi('auto_toggle',{id:id});nav('autotop')};
 window.autoDel=async function(id){
-  if(!confirm('Remove this weekly top-up? Money it has already paid stays in the wallets and in the reports.'))return;
-  await xapi('auto_delete',{id:id});toast('Removed');nav('autotop');
+  if(!confirm('Delete this weekly plan? Balances stay as they are now.'))return;
+  await xapi('auto_delete',{id:id});toast('Deleted');nav('autotop');
 };
 window.autoRun=async function(){
+  if(!confirm('Start this week now?\n\nEverybody on a plan whose week has not started yet will have their old balance cleared and set to the planned amount. This cannot be undone.'))return;
   var j=await xapi('auto_run',{});
-  if(j.paid>0){sfx.chime();celebrate();toast(j.paid+' paid, '+fmt(j.total))}
-  else toast(j.skipped>0?'Everybody has already had this week':'Nothing is due right now');
+  if(j.paid>0){sfx.chime();toast(j.paid+' started at the new amount, '+fmt(j.cleared)+' old balance cleared')}
+  else toast('This week has already started for everybody');
   nav('autotop');
+};
+
+// ---------- Accounts Access ----------
+// Which customers the accounts login may work with. Unticked = accounts never
+// sees them. Adding balance is a separate tick. Admin is never limited.
+async function access(){
+  M.innerHTML='<h1>Accounts Access</h1><div id="tbl">Loading…</div>';
+  var j;
+  try{ j=await xapi('access_list') }
+  catch(e){ document.getElementById('tbl').innerHTML='<p style="color:#FF8080">Could not load: '+esc(e.message)+'</p>'; return }
+  var ck='type="checkbox" style="width:20px;height:20px;margin:0;accent-color:#FFB020;cursor:pointer"';
+  document.getElementById('tbl').innerHTML=
+    '<p style="color:#8A93A6;margin:0 0 14px">Tick the customers the <b>accounts</b> login may work with. Everybody else stays hidden from accounts. You, as admin, always have everyone.</p>'+
+    '<div class="bar"><input id="acq" placeholder="Search customer…" style="max-width:260px" oninput="axsFilter(this.value)"> '+
+      '<button class="btn" onclick="axsSave()">Save</button> <span id="accn" style="color:#8A93A6"></span></div>'+
+    '<table id="acct"><tr><th>Customer</th><th>Username</th>'+
+      '<th><label style="cursor:pointer;display:flex;gap:8px;align-items:center"><input '+ck+' onchange="axsAll(\'as\',this.checked)">Accounts can work with</label></th>'+
+      '<th><label style="cursor:pointer;display:flex;gap:8px;align-items:center"><input '+ck+' onchange="axsAll(\'at\',this.checked)">Can add balance</label></th></tr>'+
+    j.rows.map(function(r){return '<tr data-n="'+esc((r.name+' '+r.username).toLowerCase())+'"><td>'+esc(r.name)+'</td><td>'+esc(r.username)+'</td>'+
+      '<td><input class="as" '+ck+' value="'+r.id+'"'+(+r.allowed?' checked':'')+' onchange="axsSync(this)"></td>'+
+      '<td><input class="at" '+ck+' value="'+r.id+'"'+(+r.can_topup?' checked':'')+' onchange="axsSync(this)"></td></tr>'}).join('')+'</table>';
+  axsCount();
+}
+// Adding balance needs the customer allowed, so the two ticks follow each other.
+window.axsSync=function(el){
+  var tr=el.closest('tr'),s=tr.querySelector('.as'),t=tr.querySelector('.at');
+  if(el===t&&t.checked)s.checked=true;
+  if(el===s&&!s.checked)t.checked=false;
+  axsCount();
+};
+window.axsAll=function(c,on){document.querySelectorAll('#acct tr[data-n]').forEach(function(tr){
+  if(tr.hidden)return;var el=tr.querySelector('.'+c);el.checked=on;axsSync(el)})};
+window.axsFilter=function(q){q=q.trim().toLowerCase();document.querySelectorAll('#acct tr[data-n]').forEach(function(tr){tr.hidden=tr.dataset.n.indexOf(q)<0})};
+function axsIds(c){return Array.prototype.map.call(document.querySelectorAll('#acct .'+c+':checked'),function(e){return +e.value})}
+function axsCount(){document.getElementById('accn').textContent=axsIds('as').length+' allowed · '+axsIds('at').length+' can add balance'}
+window.axsSave=async function(){
+  var j=await xapi('access_save',{allowed:axsIds('as'),topup:axsIds('at')});
+  sfx.chime();toast('Saved: '+j.allowed+' allowed');
 };
 
 // ---------- Complimentary ----------
