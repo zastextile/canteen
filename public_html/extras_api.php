@@ -24,9 +24,9 @@
 //  on the sale screen put a few back on themselves:
 //
 //    * ONLY when the dish is at zero. One left and the button is not there.
-//    * At most 5 at a time. Five sold, zero again, five more is allowed —
-//      and every single add is one line in the audit log with the name of
-//      whoever pressed it, so a day's worth can be read back.
+//    * At most 5, and ONCE A DAY for each dish (owner, 27 Dec 2026). When those
+//      are sold it stays finished until the manager or admin adds more. Every
+//      add is in inv_allocations and in the audit log with who pressed it.
 //    * The stock is CREATED, not moved. The owner's decision (17 Dec 2026):
 //      the cook simply made more, so nothing is taken out of another
 //      kitchen's inventory and no transfer is recorded.
@@ -80,6 +80,17 @@ function dish_sales(): array {
   };
   return ['today' => $q('>= CURDATE()'),
           'before' => cache_remember('dishsales:' . date('Y-m-d'), 600, fn() => $q('< CURDATE()')) ?: []];
+}
+
+// What the counter itself has added today: [dish name => how many]. Only the
+// sales role adds from this screen; the manager and admin use Allocate, so a row
+// by a sales login is a counter add.
+function counter_adds(int $kitchen): array {
+  $st = db()->prepare("SELECT a.item_name, SUM(a.quantity) FROM inv_allocations a
+                         JOIN users u ON u.id = a.allocated_by AND u.role = 'sales'
+                        WHERE a.kitchen_id = ? AND a.created_at >= CURDATE() GROUP BY a.item_name");
+  $st->execute([$kitchen]);
+  return array_map('intval', $st->fetchAll(PDO::FETCH_KEY_PAIR));
 }
 
 $a = $_GET['a'] ?? '';
@@ -332,11 +343,13 @@ case 'stock': {
     return strcasecmp((string)$a['name'], (string)$b['name']);
   });
   $ds = dish_sales();
+  $added = counter_adds($sk);
   foreach ($rows as &$r) {
     $k = (string)$r['menu_item_id'];
     $t = $ds['today'][$k] ?? [0, 0];
     $b = $ds['before'][$k] ?? [0, 0];
-    $r += ['today_qty' => $t[0], 'today_rs' => $t[1], 'total_qty' => $t[0] + $b[0], 'total_rs' => $t[1] + $b[1]];
+    $r += ['today_qty' => $t[0], 'today_rs' => $t[1], 'total_qty' => $t[0] + $b[0], 'total_rs' => $t[1] + $b[1],
+           'added' => $added[$r['name']] ?? 0];
   }
   unset($r);
   $day = db()->query("SELECT COUNT(*) orders, COALESCE(SUM(total),0) rs FROM orders
@@ -352,7 +365,7 @@ case 'stock': {
 //  turn 5 into 10.
 // ---------------------------------------------------------------------------
 case 'topup': {
-  $me  = require_role('sales', 'admin', 'accounts');
+  $me  = require_role('sales');     // the manager and admin have Allocate, with no limit
   $b   = body();
   $mid = (int)($b['menu_item_id'] ?? 0);
   $qty = (int)($b['qty'] ?? 0);
@@ -366,7 +379,7 @@ case 'topup': {
   $d = db();
   $d->beginTransaction();
   try {
-    $mi = $d->prepare("SELECT id, name FROM menu_items WHERE id = ? AND status = 'active'");
+    $mi = $d->prepare("SELECT id, name FROM menu_items WHERE id = ? AND status = 'active' FOR UPDATE");   // one press at a time per dish
     $mi->execute([$mid]);
     $dish = $mi->fetch();
     if (!$dish) { $d->rollBack(); fail('That dish is not on the menu'); }
@@ -382,6 +395,11 @@ case 'topup': {
       fail($dish['name'] . ' is not finished yet — ' . rtrim(rtrim(number_format((float)$row['quantity'], 2, '.', ''), '0'), '.') . ' left');
     }
 
+    if (!empty(counter_adds($sk)[$dish['name']])) {
+      $d->rollBack();
+      fail($dish['name'] . ' was already added once today. Ask the manager for more');
+    }
+
     if ($row) {
       // Set rather than add: a row sitting at a negative from some older
       // correction must not quietly swallow the five the counter just made.
@@ -390,6 +408,11 @@ case 'topup': {
       $d->prepare("INSERT INTO inventory (kitchen_id, menu_item_id, item_name, quantity, unit) VALUES (?,?,?,?,'Pcs')")
         ->execute([$sk, $mid, $dish['name'], $qty]);
     }
+
+    // In the same step as the stock, so the once-a-day rule cannot be missed, and
+    // the Daily Stock Movement report counts these too.
+    $d->prepare("INSERT INTO inv_allocations (kitchen_id, item_name, quantity, unit, allocated_by) VALUES (?,?,?,'Pcs',?)")
+      ->execute([$sk, $dish['name'], $qty, (int)$me['id']]);
 
     $d->commit();
   } catch (Throwable $ex) {

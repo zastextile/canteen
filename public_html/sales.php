@@ -67,18 +67,25 @@ h1{font-size:22px}
 .it .left{flex:none;min-width:58px;text-align:center;border-radius:13px;padding:4px 10px 5px;background:rgba(61,214,140,.13);color:#3DD68C;font-size:12px;line-height:1.3}
 .it .left b{display:block;font-family:'Space Grotesk',sans-serif;font-size:23px;line-height:1.15}
 .it .left.low{background:rgba(255,176,32,.15);color:#FFB020}
-.it .left.none{background:rgba(255,92,92,.15);color:#FF8080;font-size:15px;font-weight:700;padding:9px 10px}
+.it .left.none{min-width:0;background:rgba(255,92,92,.15);color:#FF8080;font-size:13px;font-weight:700;padding:4px 11px}
 .it .nums{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px}
 .it .nums div{display:flex;justify-content:space-between;align-items:center;gap:6px;background:rgba(255,255,255,.05);border-radius:11px;padding:5px 10px;font-size:14px;color:#8A93A6;line-height:1.35}
 .it .nums b{font-family:'Space Grotesk',sans-serif;font-size:17px;color:#EDF1F8}
 .it .nums small{font-family:'Space Grotesk',sans-serif;font-size:12px;color:#8A93A6;white-space:nowrap}
 .it .nums .t b{color:#FFB020}
-.tup{display:flex;gap:8px;align-items:stretch;margin-top:10px;height:46px}
-.tup button{border-radius:13px;font-family:inherit;font-weight:700;cursor:pointer;border:1px solid rgba(255,255,255,.14);background:rgba(255,255,255,.07);color:#EDF1F8;font-size:24px;width:50px;line-height:1}
-.tup .tupn{width:38px;display:grid;place-items:center;font-size:22px;font-weight:700}
-.tup .add{flex:1;width:auto;border:none;background:linear-gradient(135deg,#FFB020,#F07818);color:#1A1205;font-size:18px}
-.tup button:active{transform:scale(.97)}
+.it .mid{flex:1;min-width:0;display:flex;flex-direction:column;justify-content:center;gap:9px;min-height:90px}
+.it .hd{display:flex;align-items:center;gap:10px}
+.tup{display:flex;align-items:center;gap:8px}
+.tup .st{display:flex;align-items:center;height:36px;border-radius:11px;background:rgba(255,255,255,.07);overflow:hidden}
+.tup button{border:none;background:none;color:#EDF1F8;font-family:inherit;cursor:pointer;height:36px}
+.tup .st button{width:36px;font-size:19px;color:#B9C2D4;line-height:1}
+.tup .st button:active{background:rgba(255,255,255,.1)}
+.tup .tupn{width:24px;text-align:center;font-size:16px;font-weight:700}
+.tup .add{padding:0 16px;border-radius:11px;background:rgba(255,176,32,.16);box-shadow:inset 0 0 0 1px rgba(255,176,32,.5);color:#FFB020;font-size:15px;font-weight:700}
+.tup .add:active{background:rgba(255,176,32,.3)}
 .tup button[disabled]{opacity:.45;cursor:default}
+.it .used{font-size:13px;color:#8A93A6;line-height:1.6}
+.it .used b{font-family:'Space Grotesk',sans-serif;color:#B9C2D4}
 /* empty-queue pledge */
 .pledge{display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:34px 20px 20px}
 .pl-icon{font-size:62px;line-height:1}
@@ -254,20 +261,21 @@ async function tapi(action,data){
 var TMAX=5,PICS=null,STEP={};      // STEP: chosen amounts, kept when the list redraws itself
 function n0(x){return Math.round(+x||0).toLocaleString('en-US')}
 function itemCard(r){
-  var id=r.menu_item_id,q=Math.round(+r.qty),pic=PICS&&PICS[String(id)];
+  var id=r.menu_item_id,q=Math.round(+r.qty),pic=PICS&&PICS[String(id)],act='';
+  // Finished: the counter may put back up to TMAX, once a day for each dish.
+  if(q<=0)act=+r.added>0
+    ?'<div class="used">آج <b>'+n0(r.added)+'</b> شامل ہو چکے، مزید مینیجر سے کہیں</div>'
+    :'<div class="tup" id="t'+id+'"><div class="st"><button onclick="tstep('+id+',1)" aria-label="plus">+</button>'+
+      '<span class="tupn latin" id="tn'+id+'">'+(STEP[id]||1)+'</span>'+
+      '<button onclick="tstep('+id+',-1)" aria-label="minus">−</button></div>'+
+      '<button class="add" onclick="tadd('+id+')">شامل کریں</button></div>';
   return '<div class="it'+(q>0?'':' out')+'"><div class="top">'+
       '<div class="pic">'+(pic?'<img src="'+esc(pic.url)+'" alt="" loading="lazy">':(r.emoji||'🍽'))+'</div>'+
-      '<div class="nm"><bdi>'+esc(r.name_urdu||r.name)+'</bdi></div>'+
-      (q>0?'<div class="left'+(q<=5?' low':'')+'"><b>'+q+'</b>باقی</div>':'<div class="left none">ختم</div>')+
+      '<div class="mid"><div class="hd"><div class="nm"><bdi>'+esc(r.name_urdu||r.name)+'</bdi></div>'+
+      (q>0?'<div class="left'+(q<=5?' low':'')+'"><b>'+q+'</b>باقی</div>':'<div class="left none">ختم</div>')+'</div>'+act+'</div>'+
     '</div>'+
     '<div class="nums"><div class="t"><span>آج <b>'+n0(r.today_qty)+'</b></span><small dir="ltr">Rs '+n0(r.today_rs)+'</small></div>'+
-      '<div><span>کل <b>'+n0(r.total_qty)+'</b></span><small dir="ltr">Rs '+n0(r.total_rs)+'</small></div></div>'+
-    // Finished: the counter may put back up to TMAX, made fresh.
-    (q>0?'':'<div class="tup" id="t'+id+'"><button onclick="tstep('+id+',1)" aria-label="plus">+</button>'+
-      '<span class="tupn latin" id="tn'+id+'">'+(STEP[id]||1)+'</span>'+
-      '<button onclick="tstep('+id+',-1)" aria-label="minus">−</button>'+
-      '<button class="add" onclick="tadd('+id+')">شامل کریں</button></div>')+
-    '</div>';
+      '<div><span>ٹوٹل <b>'+n0(r.total_qty)+'</b></span><small dir="ltr">Rs '+n0(r.total_rs)+'</small></div></div></div>';
 }
 async function stock(){
   if(!PICS){PICS={};api('dish_photo_list').then(function(p){PICS=p.photos||{};if(TAB==='stock')stock()}).catch(function(){})}
