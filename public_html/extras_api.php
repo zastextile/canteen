@@ -11,7 +11,7 @@
 //    faces   which worker's face belongs to which order in the queue
 //    face    that face, off this server's disk
 //    auto_*  the admin's weekly wallet plans
-//    access_*  which customers accounts may work with, set by admin
+//    access_*  which customers the canteen manager may top up, set by admin
 //
 //  Delete this file and undo the handful of calls in sales.php, customer.php
 //  and kiosk.php, and the canteen is exactly as it was.
@@ -183,45 +183,42 @@ case 'auto_run': {
 }
 
 // ---------------------------------------------------------------------------
-//  WHICH CUSTOMERS ACCOUNTS MAY WORK WITH — set by admin. api.php enforces it.
+//  WHICH CUSTOMERS THE CANTEEN MANAGER MAY TOP UP — set by admin, one tick each.
+//  The manager is whoever has the accounts role. api.php enforces it.
 // ---------------------------------------------------------------------------
 case 'access_list': {
   require_role('admin');
   try {
-    $rows = db()->query("SELECT u.id, u.name, u.username, u.wallet, (a.customer_id IS NOT NULL) AS allowed, COALESCE(a.can_topup,0) AS can_topup
+    $rows = db()->query("SELECT u.id, u.name, u.username, COALESCE(a.can_topup,0) AS can_topup
                            FROM users u LEFT JOIN accounts_customers a ON a.customer_id = u.id
                           WHERE u.role = 'customer' AND u.status = 'active' AND u.zas_emp_id IS NULL ORDER BY u.name")->fetchAll();
   } catch (PDOException $e) {
     fail($e->getCode() === '42S02' ? 'the tables are not there yet, run migration_wallet_auto.sql in Database Manager'
                                    : 'database error', 500);
   }
-  json_out(['ok' => true, 'rows' => $rows]);
+  $who = db()->query("SELECT name FROM users WHERE role = 'accounts' AND status = 'active' ORDER BY name")->fetchAll(PDO::FETCH_COLUMN);
+  json_out(['ok' => true, 'rows' => $rows, 'managers' => $who]);
 }
 
 // The whole list as ticked on the screen replaces the old one, in one step.
 case 'access_save': {
   $me  = require_role('admin');
-  $b   = body();
-  $top = array_flip(array_map('intval', (array)($b['topup'] ?? [])));
-  $ids = array_unique(array_merge(array_map('intval', (array)($b['allowed'] ?? [])), array_keys($top)));
-  $ok  = db()->query("SELECT id FROM users WHERE role = 'customer' AND zas_emp_id IS NULL")->fetchAll(PDO::FETCH_COLUMN);
-  $ids = array_values(array_intersect($ids, array_map('intval', $ok)));
+  $ok  = array_map('intval', db()->query("SELECT id FROM users WHERE role = 'customer' AND zas_emp_id IS NULL")->fetchAll(PDO::FETCH_COLUMN));
+  $ids = array_values(array_intersect($ok, array_map('intval', (array)(body()['topup'] ?? []))));
   $d = db();
   $d->beginTransaction();
   try {
     $d->exec('DELETE FROM accounts_customers');
-    $st = $d->prepare('INSERT INTO accounts_customers (customer_id, can_topup) VALUES (?,?)');
-    foreach ($ids as $i) $st->execute([$i, isset($top[$i]) ? 1 : 0]);
+    $st = $d->prepare('INSERT INTO accounts_customers (customer_id, can_topup) VALUES (?,1)');
+    foreach ($ids as $i) $st->execute([$i]);
     $d->commit();
   } catch (Throwable $e) {
     if ($d->inTransaction()) $d->rollBack();
-    error_log('accounts access: ' . $e->getMessage());
+    error_log('manager top-up: ' . $e->getMessage());
     fail('Could not save, nothing was changed', 500);
   }
-  $n = count(array_intersect($ids, array_keys($top)));
-  audit((int)$me['id'], $me['name'], 'Accounts access: ' . count($ids) . ' customers allowed, ' . $n . ' with top-up',
-        'accounts_customers', null, null);
-  json_out(['ok' => true, 'allowed' => count($ids), 'topup' => $n]);
+  audit((int)$me['id'], $me['name'], 'Manager top-up: ' . count($ids) . ' customers allowed', 'accounts_customers', null, null);
+  json_out(['ok' => true, 'topup' => count($ids)]);
 }
 
 // ---------------------------------------------------------------------------

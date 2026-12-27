@@ -24,28 +24,11 @@ if (in_array($a, ['customer_menu','place_order','my_orders','wallet_balance','wa
   wauto_run();
 }
 
-// ---------- Which customers may this person work with? ----------
-// Admin: everyone. Accounts: only the customers admin has ticked on the Accounts
-// Access screen (owner, 27 Dec 2026). Checked here on the server, so it holds
-// whatever the screen shows.
-// Returns null for "everyone", otherwise [customer id => may add balance (0/1)].
-function acc_customers(array $me): ?array {
-  static $list = false;
-  if ($me['role'] !== 'accounts') return null;
-  if ($list === false) {
-    try { $list = db()->query('SELECT customer_id, can_topup FROM accounts_customers')->fetchAll(PDO::FETCH_KEY_PAIR); }
-    catch (PDOException $e) {
-      if ($e->getCode() !== '42S02') throw $e;
-      $list = null;   // migration not run yet: lists stay as they were; adding balance is still refused
-    }
-  }
-  return $list;
-}
-function acc_may(array $me, int $cid): bool { $l = acc_customers($me); return $l === null || isset($l[$cid]); }
-// SQL to limit a query to those customers; '' for no limit. Ids are ints from our own table.
-function acc_sql(array $me, string $col): string {
-  $l = acc_customers($me);
-  return $l === null ? '' : " AND $col IN (" . (implode(',', array_map('intval', array_keys($l))) ?: '0') . ')';
+// The customers admin lets the canteen manager (accounts role) top up. Nobody
+// until admin ticks somebody, and nobody if the table is not there yet.
+function manager_topup_ids(): array {
+  try { return array_map('intval', db()->query('SELECT customer_id FROM accounts_customers WHERE can_topup = 1')->fetchAll(PDO::FETCH_COLUMN)); }
+  catch (PDOException $e) { if ($e->getCode() === '42S02') return []; throw $e; }
 }
 
 switch ($a) {
@@ -358,14 +341,14 @@ case 'salesstock_list': {
 
 // ---------- Wallet ----------
 case 'topup': {
-  // Admin: anyone, any time, add or deduct. Accounts: add only, and only for
-  // customers admin has ticked "may add balance" for.
+  // Admin: anyone, any time, add or deduct. The canteen manager (accounts role):
+  // add only, and only for customers admin has ticked on Manager Top-Up.
   $me = require_role('accounts','admin');
   $b=body(); $cust=(int)($b['customer_id']??0); $amt=(float)($b['amount']??0);
   if (!$cust||$amt==0.0) fail('Customer and amount required');
   if ($me['role'] !== 'admin') {
     if ($amt < 0) fail('Only admin can deduct', 403);
-    if (empty(acc_customers($me)[$cust])) fail('Admin has not allowed you to add balance for this customer', 403);
+    if (!in_array($cust, manager_topup_ids(), true)) fail('Admin has not allowed you to top up this customer', 403);
   }
   $c = db()->prepare("SELECT id,name FROM users WHERE id=? AND role='customer' AND status='active'"); $c->execute([$cust]);
   if (!$c->fetch()) fail('Customer not found');
@@ -382,10 +365,12 @@ case 'topup': {
 case 'wallets_list': {
   $me = require_role('admin','accounts');
   $rows = db()->query("SELECT id,name,NULL AS name_urdu,username,wallet AS balance FROM users
-                       WHERE role='customer' AND status='active'" . acc_sql($me,'id') . " ORDER BY name")->fetchAll();
-  $may = acc_customers($me) ?? [];
-  foreach ($rows as &$r) $r['can_topup'] = $me['role']==='admin' ? 1 : (int)($may[$r['id']] ?? 0);
-  unset($r);
+                       WHERE role='customer' AND status='active' ORDER BY name")->fetchAll();
+  if ($me['role'] === 'accounts') {     // which of them the manager may top up
+    $may = manager_topup_ids();
+    foreach ($rows as &$r) $r['can_topup'] = in_array((int)$r['id'], $may, true) ? 1 : 0;
+    unset($r);
+  }
   json_out(['ok'=>true,'rows'=>$rows]);
 }
 
@@ -814,8 +799,7 @@ case 'dish_photo_list': {
 // Free (complimentary) lines are stored with price/subtotal 0, so their worth is
 // valued at the CURRENT menu price: quantity * menu_items.price.
 case 'report': {
-  $me = require_role('admin','accounts');
-  $mine = acc_sql($me, 'c.id');   // names and balances: only the customers this person may see
+  require_role('admin','accounts');
   $type = $_GET['type'] ?? 'sales';
   $from = $_GET['from'] ?? date('Y-m-01');
   $to   = $_GET['to']   ?? date('Y-m-d');
@@ -900,7 +884,7 @@ case 'report': {
                           AND DATE(o2.created_at) BETWEEN ? AND ?),0) free_value,
               c.wallet balance
             FROM orders o JOIN users c ON c.id = o.customer_id
-            WHERE o.status IN $LIVE AND DATE(o.created_at) BETWEEN ? AND ?$mine
+            WHERE o.status IN $LIVE AND DATE(o.created_at) BETWEEN ? AND ?
             GROUP BY c.id ORDER BY spent DESC";
   } elseif ($type === 'free') {
     $money = ['value'];
@@ -909,7 +893,7 @@ case 'report': {
             FROM order_items oi JOIN orders o ON o.id = oi.order_id
             JOIN users c ON c.id = o.customer_id
             LEFT JOIN menu_items m ON m.id = oi.menu_item_id
-            WHERE oi.is_comp = 1 AND o.status IN $LIVE AND DATE(o.created_at) BETWEEN ? AND ?$mine
+            WHERE oi.is_comp = 1 AND o.status IN $LIVE AND DATE(o.created_at) BETWEEN ? AND ?
             GROUP BY DATE(o.created_at), c.id, oi.item_name ORDER BY day DESC, value DESC";
   } elseif ($type === 'wallets') {
     $money = ['topups','refunds','spent','deducted','balance'];
@@ -921,7 +905,7 @@ case 'report': {
               c.wallet balance
             FROM users c
             LEFT JOIN wallet_topups w ON w.customer_id = c.id AND DATE(w.created_at) BETWEEN ? AND ?
-            WHERE c.role = 'customer' AND c.status = 'active'$mine
+            WHERE c.role = 'customer' AND c.status = 'active'
             GROUP BY c.id
             HAVING topups > 0 OR refunds > 0 OR spent > 0 OR deducted > 0 OR balance > 0
             ORDER BY topups DESC, balance DESC";
@@ -930,7 +914,6 @@ case 'report': {
     // refund, order and deduction in date order, with the balance after each.
     $cust = (int)($_GET['customer'] ?? 0);
     if (!$cust) fail('Pick a customer for the ledger');
-    if (!acc_may($me, $cust)) fail('Admin has not allowed you this customer', 403);
     $cn = $d->prepare("SELECT name, wallet FROM users WHERE id = ? AND role = 'customer'");
     $cn->execute([$cust]);
     $cu = $cn->fetch();
@@ -1025,7 +1008,7 @@ case 'audit_list': {
 
 // ---------- Complimentary allocations (admin + accounts) ----------
 case 'comp_list': {
-  $me = require_role('admin','accounts');
+  require_role('admin','accounts');
   $rows = db()->query("SELECT ca.id,ca.customer_id,cu.name customer,ca.menu_item_id,m.name item,ci.icon AS emoji,
       ca.qty_allowed,
       CASE WHEN ca.repeat_daily=1 AND (ca.used_on IS NULL OR ca.used_on < CURDATE()) THEN 0 ELSE ca.qty_used END AS qty_used,
@@ -1039,7 +1022,6 @@ case 'comp_list': {
       JOIN menu_items m ON m.id=ca.menu_item_id
       LEFT JOIN categories ci ON ci.name=m.category
       LEFT JOIN users ab ON ab.id=ca.assigned_by
-      WHERE 1=1" . acc_sql($me,'ca.customer_id') . "
       ORDER BY ca.created_at DESC, ca.id DESC LIMIT 500")->fetchAll();
   json_out(['ok'=>true,'rows'=>$rows]);
 }
@@ -1070,7 +1052,6 @@ case 'comp_save': {
   if ($id) {   // edit limit / expiry of an existing allocation
     $st=db()->prepare("SELECT * FROM complimentary_allocations WHERE id=? AND status='active'"); $st->execute([$id]);
     $ca=$st->fetch(); if(!$ca) fail('Allocation not found');
-    if (!acc_may($me,(int)$ca['customer_id'])) fail('Admin has not allowed you this customer', 403);
     if ($qty < (int)$ca['qty_used'] && !$ca['repeat_daily']) fail('Limit cannot be below already-used quantity ('.$ca['qty_used'].')');
     db()->prepare('UPDATE complimentary_allocations SET qty_allowed=?,expiry_date=?,days_of_week=?,time_from=?,time_to=?,repeat_daily=? WHERE id=?')
       ->execute([$qty,$exp,$days,$tf,$tt,$rd,$id]);
@@ -1080,7 +1061,6 @@ case 'comp_save': {
   $custIds = array_values(array_unique(array_map('intval', (array)($b['customer_ids'] ?? ($b['customer_id']?[$b['customer_id']]:[])))));
   $midIds  = array_values(array_unique(array_map('intval', (array)($b['menu_item_ids'] ?? ($b['menu_item_id']?[$b['menu_item_id']]:[])))));
   if (!$custIds || !$midIds) fail('Pick at least one customer and one menu item');
-  foreach ($custIds as $c) if (!acc_may($me,$c)) fail('Admin has not allowed you this customer', 403);
   if (count($custIds)*count($midIds) > 200) fail('Too many combinations at once (max 200)');
   $inC = implode(',', array_fill(0,count($custIds),'?'));
   $st = db()->prepare("SELECT id,name FROM users WHERE id IN ($inC) AND role='customer' AND status='active'");
@@ -1110,7 +1090,6 @@ case 'comp_remove': {
                      JOIN users cu ON cu.id=ca.customer_id JOIN menu_items m ON m.id=ca.menu_item_id WHERE ca.id=?");
   $st->execute([$id]);
   $ca=$st->fetch(); if(!$ca) fail('Allocation not found');
-  if (!acc_may($me,(int)$ca['customer_id'])) fail('Admin has not allowed you this customer', 403);
   if ($ca['status']==='disabled') fail('Already removed');
   db()->prepare("UPDATE complimentary_allocations SET status='disabled' WHERE id=?")->execute([$id]);
   audit((int)$me['id'],$me['name'],'Remove complimentary: '.$ca['item'].' from '.$ca['customer'].' (used '.$ca['qty_used'].'/'.$ca['qty_allowed'].')','complimentary',$id,null);

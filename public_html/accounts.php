@@ -256,7 +256,6 @@ async function comp(){
   M.innerHTML='<h1>Free Items</h1><div class="form">Loading…</div>';
   await loadRefs();
   var j=await api('comp_list');
-  if(!DATA.customers.length){M.innerHTML='<h1>Free Items</h1><p style="color:#8A93A6">Admin has not allowed any customer yet.</p>';return}
   var h='<h1>Free Items</h1><form class="form" id="cf2" style="margin-bottom:22px">'+
     '<div class="row"><label>Customer</label><select name="customer_id">'+DATA.customers.map(function(c){return '<option value="'+c.id+'">'+esc(c.name)+'</option>'}).join('')+'</select></div>'+
     '<div class="row"><label>Menu Item (given free)</label><select name="menu_item_id">'+DATA.menu.map(function(m){return '<option value="'+m.id+'">'+(m.emoji||'')+' '+esc(m.name)+'</option>'}).join('')+'</select></div>'+

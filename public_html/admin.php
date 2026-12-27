@@ -77,7 +77,7 @@ dialog label{font-size:12px;color:#8A93A6;letter-spacing:1px;text-transform:uppe
   <a data-s="salesstock">🛒 Sales Stock</a>
   <a data-s="wallets">💰 Wallets</a>
   <a data-s="autotop">🔁 Weekly Wallet</a>
-  <a data-s="access">🔑 Accounts Access</a>
+  <a data-s="access">🔑 Manager Top-Up</a>
   <a data-s="comp">🎁 Complimentary</a>
   <a data-s="reports">📈 Reports</a>
   <a data-s="audit">🕓 Audit Log</a>
@@ -561,42 +561,33 @@ window.autoRun=async function(){
   nav('autotop');
 };
 
-// ---------- Accounts Access ----------
-// Which customers the accounts login may work with. Unticked = accounts never
-// sees them. Adding balance is a separate tick. Admin is never limited.
+// ---------- Manager Top-Up ----------
+// Which customers the canteen manager (accounts role) may top up, beside admin.
 async function access(){
-  M.innerHTML='<h1>Accounts Access</h1><div id="tbl">Loading…</div>';
+  M.innerHTML='<h1>Manager Top-Up</h1><div id="tbl">Loading…</div>';
   var j;
   try{ j=await xapi('access_list') }
   catch(e){ document.getElementById('tbl').innerHTML='<p style="color:#FF8080">Could not load: '+esc(e.message)+'</p>'; return }
+  var who=j.managers.length?j.managers.join(', '):'The manager';
   var ck='type="checkbox" style="width:20px;height:20px;margin:0;accent-color:#FFB020;cursor:pointer"';
   document.getElementById('tbl').innerHTML=
-    '<p style="color:#8A93A6;margin:0 0 14px">Tick the customers the <b>accounts</b> login may work with. Everybody else stays hidden from accounts. You, as admin, always have everyone.</p>'+
+    '<p style="color:#8A93A6;margin:0 0 14px">Tick the customers whose wallet <b style="color:#EDF1F8">'+esc(who)+'</b> may top up. Not ticked = only admin can.</p>'+
     '<div class="bar"><input id="acq" placeholder="Search customer…" style="max-width:260px" oninput="axsFilter(this.value)"> '+
       '<button class="btn" onclick="axsSave()">Save</button> <span id="accn" style="color:#8A93A6"></span></div>'+
     '<table id="acct"><tr><th>Customer</th><th>Username</th>'+
-      '<th><label style="cursor:pointer;display:flex;gap:8px;align-items:center"><input '+ck+' onchange="axsAll(\'as\',this.checked)">Accounts can work with</label></th>'+
-      '<th><label style="cursor:pointer;display:flex;gap:8px;align-items:center"><input '+ck+' onchange="axsAll(\'at\',this.checked)">Can add balance</label></th></tr>'+
+      '<th><label style="cursor:pointer;display:flex;gap:8px;align-items:center"><input '+ck+' onchange="axsAll(this.checked)">'+esc(who)+' can top up</label></th></tr>'+
     j.rows.map(function(r){return '<tr data-n="'+esc((r.name+' '+r.username).toLowerCase())+'"><td>'+esc(r.name)+'</td><td>'+esc(r.username)+'</td>'+
-      '<td><input class="as" '+ck+' value="'+r.id+'"'+(+r.allowed?' checked':'')+' onchange="axsSync(this)"></td>'+
-      '<td><input class="at" '+ck+' value="'+r.id+'"'+(+r.can_topup?' checked':'')+' onchange="axsSync(this)"></td></tr>'}).join('')+'</table>';
+      '<td><input class="at" '+ck+' value="'+r.id+'"'+(+r.can_topup?' checked':'')+' onchange="axsCount()"></td></tr>'}).join('')+'</table>';
   axsCount();
 }
-// Adding balance needs the customer allowed, so the two ticks follow each other.
-window.axsSync=function(el){
-  var tr=el.closest('tr'),s=tr.querySelector('.as'),t=tr.querySelector('.at');
-  if(el===t&&t.checked)s.checked=true;
-  if(el===s&&!s.checked)t.checked=false;
-  axsCount();
-};
-window.axsAll=function(c,on){document.querySelectorAll('#acct tr[data-n]').forEach(function(tr){
-  if(tr.hidden)return;var el=tr.querySelector('.'+c);el.checked=on;axsSync(el)})};
+window.axsAll=function(on){document.querySelectorAll('#acct tr[data-n]').forEach(function(tr){
+  if(!tr.hidden)tr.querySelector('.at').checked=on});axsCount()};
 window.axsFilter=function(q){q=q.trim().toLowerCase();document.querySelectorAll('#acct tr[data-n]').forEach(function(tr){tr.hidden=tr.dataset.n.indexOf(q)<0})};
-function axsIds(c){return Array.prototype.map.call(document.querySelectorAll('#acct .'+c+':checked'),function(e){return +e.value})}
-function axsCount(){document.getElementById('accn').textContent=axsIds('as').length+' allowed · '+axsIds('at').length+' can add balance'}
+function axsIds(){return Array.prototype.map.call(document.querySelectorAll('#acct .at:checked'),function(e){return +e.value})}
+function axsCount(){var n=axsIds().length;document.getElementById('accn').textContent=n+(n===1?' customer':' customers')+' ticked'}
 window.axsSave=async function(){
-  var j=await xapi('access_save',{allowed:axsIds('as'),topup:axsIds('at')});
-  sfx.chime();toast('Saved: '+j.allowed+' allowed');
+  var j=await xapi('access_save',{topup:axsIds()});
+  sfx.chime();toast('Saved: '+j.topup+(j.topup===1?' customer':' customers'));
 };
 
 // ---------- Complimentary ----------

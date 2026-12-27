@@ -1,5 +1,5 @@
 -- ===========================================================================
---  Weekly wallet amount, and which customers accounts may work with
+--  Weekly wallet amount, and which customers the canteen manager may top up
 -- ===========================================================================
 --  ADDS ONLY: three new tables. No existing table, column or row is changed, so
 --  this is safe to run while the canteen is being used, and running it twice
@@ -7,7 +7,7 @@
 --
 --    wallet_auto       the plans an admin sets up
 --    wallet_auto_runs  one row per customer per week, once it has been given
---    accounts_customers  the customers admin has allowed for accounts
+--    accounts_customers  the customers admin lets the manager top up
 --
 --  The UNIQUE key on (customer_id, week_key) means the database itself refuses
 --  to start the same week twice for the same customer, whichever plan asks.
@@ -48,12 +48,12 @@ CREATE TABLE IF NOT EXISTS `wallet_auto_runs` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 -- ---------------------------------------------------------------------------
---  Which customers the accounts login may work with. No row = not allowed.
+--  Which customers the canteen manager (accounts role) may top up. No row = not allowed.
 --  Admin is never limited by this.
 -- ---------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS `accounts_customers` (
   `customer_id` int(11)    NOT NULL,
-  -- 1 = accounts may also add wallet balance for this customer
+  -- 1 = the manager may top up this customer
   `can_topup`   tinyint(1) NOT NULL DEFAULT 0,
   PRIMARY KEY (`customer_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
