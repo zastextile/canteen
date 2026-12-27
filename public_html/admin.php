@@ -578,15 +578,22 @@ async function access(){
       '<th><label style="cursor:pointer;display:flex;gap:8px;align-items:center"><input '+ck+' onchange="axsAll(this.checked)">'+esc(who)+' can top up</label></th></tr>'+
     j.rows.map(function(r){return '<tr data-n="'+esc((r.name+' '+r.username).toLowerCase())+'"><td>'+esc(r.name)+'</td><td>'+esc(r.username)+'</td>'+
       '<td><input class="at" '+ck+' value="'+r.id+'"'+(+r.can_topup?' checked':'')+' onchange="axsCount()"></td></tr>'}).join('')+'</table>';
+  CACHE.axsSaved=axsIds().join();
   axsCount();
 }
 window.axsAll=function(on){document.querySelectorAll('#acct tr[data-n]').forEach(function(tr){
   if(!tr.hidden)tr.querySelector('.at').checked=on});axsCount()};
 window.axsFilter=function(q){q=q.trim().toLowerCase();document.querySelectorAll('#acct tr[data-n]').forEach(function(tr){tr.hidden=tr.dataset.n.indexOf(q)<0})};
 function axsIds(){return Array.prototype.map.call(document.querySelectorAll('#acct .at:checked'),function(e){return +e.value})}
-function axsCount(){var n=axsIds().length;document.getElementById('accn').textContent=n+(n===1?' customer':' customers')+' ticked'}
+// Say so while ticks are not saved yet: a tick alone changes nothing for the manager.
+function axsCount(){
+  var ids=axsIds(),n=ids.length,el=document.getElementById('accn'),dirty=ids.join()!==CACHE.axsSaved;
+  el.textContent=n+(n===1?' customer':' customers')+(dirty?' ticked, NOT SAVED YET. Press Save':' saved');
+  el.style.color=dirty?'#FFB020':'#3DD68C';
+}
 window.axsSave=async function(){
-  var j=await xapi('access_save',{topup:axsIds()});
+  var ids=axsIds(),j=await xapi('access_save',{topup:ids});
+  CACHE.axsSaved=ids.join();axsCount();
   sfx.chime();toast('Saved: '+j.topup+(j.topup===1?' customer':' customers'));
 };
 
