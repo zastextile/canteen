@@ -76,7 +76,8 @@ case 'kiosk_ping': {
 // ---------------------------------------------------------------------------
 //  The dish buttons: what the sales kitchen has in stock right now, best seller
 //  first, with the dish photo if one has been uploaded. A finished dish is not
-//  sent at all (owner, 30 Dec 2026: "do not show, even dim").
+//  sent at all (owner, 30 Dec 2026: "do not show, even dim"), and neither is a
+//  Special or Executive one: the counter sells the Standard menu only.
 // ---------------------------------------------------------------------------
 case 'kiosk_menu': {
   require_role('sales', 'admin', 'accounts');
@@ -88,7 +89,7 @@ case 'kiosk_menu': {
                          FROM menu_items m
                          LEFT JOIN categories c ON c.name = m.category
                          LEFT JOIN inventory i ON i.menu_item_id = m.id AND i.kitchen_id = ?
-                         WHERE m.status = 'active' AND i.quantity >= 1
+                         WHERE m.status = 'active' AND m.menu_group = 'standard' AND i.quantity >= 1
                          ORDER BY m.name");
     $st->execute([$sk]);
     $rows = $st->fetchAll();
@@ -274,12 +275,12 @@ case 'kiosk_order': {
     $sel = $d->prepare("SELECT m.id, m.name, m.price, i.id iid, i.quantity stock
                         FROM menu_items m
                         LEFT JOIN inventory i ON i.menu_item_id = m.id AND i.kitchen_id = ?
-                        WHERE m.id = ? AND m.status = 'active' FOR UPDATE");
+                        WHERE m.id = ? AND m.status = 'active' AND m.menu_group = 'standard' FOR UPDATE");
     $total = 0.0; $lines = [];
     foreach ($merged as $mid => $q) {
       $sel->execute([$sk, $mid]);
       $m = $sel->fetch();
-      if (!$m) { $d->rollBack(); fail('That item is no longer on the menu'); }
+      if (!$m) { $d->rollBack(); fail('That item is not on the counter menu'); }
       if ((float)($m['stock'] ?? 0) < $q) { $d->rollBack(); fail($m['name'] . ' is out of stock'); }
       $total += (float)$m['price'] * $q;
       $lines[] = ['m'=>$m, 'q'=>$q];
