@@ -73,6 +73,9 @@ case 'kiosk_ping': {
   json_out(['ok' => true, 'signed_in' => (bool)current_user()]);
 }
 
+// Sign out from the counter. Its own, because a counter sign-in opens no other address.
+case 'kiosk_logout': { session_destroy(); json_out(['ok' => true]); }
+
 // ---------------------------------------------------------------------------
 //  The dish buttons: what the sales kitchen has in stock right now, best seller
 //  first, with the dish photo if one has been uploaded. A finished dish is not

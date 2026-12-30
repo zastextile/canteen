@@ -64,6 +64,11 @@ later, but it means re-uploading `api.php`, so it was left out for now.
 
 ## Deviations from the ZAS brief, and why
 
+* **A counter sign-in opens the counter only** (owner, 30 Dec 2026). Signing in on
+  `kiosk.php` marks the session `counter_only`; `lib.php` then sends every other
+  page back to the counter and answers 401 elsewhere. The main login is unchanged.
+* **Attendance button.** Opens `https://invoice.thqlinen.com/att/?canteen=1`, which
+  has its own sign-in.
 * **A card opens from a saved copy** (owner, 30 Dec 2026). A card ZAS has said yes
   to in the last week opens the screen at once from `zas_workers`, a table the
   counter makes by itself, and ZAS is asked in the background. An order still

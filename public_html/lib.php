@@ -13,6 +13,19 @@ ini_set('session.gc_maxlifetime', (string)STAY_SIGNED_IN);
 session_set_cookie_params(['lifetime' => STAY_SIGNED_IN, 'path' => '/', 'httponly' => true, 'samesite' => 'Lax', 'secure' => isset($_SERVER['HTTPS'])]);
 session_start();
 
+// A sign-in made on the counter page opens the counter page and nothing else
+// (owner, 30 Dec 2026: the tablet stands in kiosk mode where anybody can reach
+// it). Every other page sends it back to the counter, and every other address
+// answers as if nobody were signed in. Signing in on the main login page is not
+// touched by any of this.
+if (!empty($_SESSION['counter_only']) && !counter_page()
+    && in_array(basename($_SERVER['SCRIPT_NAME'] ?? ''), ['index.php','admin.php','accounts.php','chef.php','sales.php','customer.php'], true)) {
+  header('Location: kiosk.php'); exit;
+}
+function counter_page(): bool {
+  return in_array(basename($_SERVER['SCRIPT_NAME'] ?? ''), ['kiosk.php', 'kiosk_api.php'], true);
+}
+
 function db(): PDO {
   static $pdo = null;
   if ($pdo !== null) return $pdo;
@@ -79,6 +92,7 @@ function fail(string $msg, int $code = 400): void { json_out(['ok' => false, 'er
 
 function current_user(): ?array {
   if (empty($_SESSION['uid'])) return null;
+  if (!empty($_SESSION['counter_only']) && !counter_page()) return null;
   static $u = null; // in-process memo — still just one query even without Redis
   if ($u !== null) return $u;
   $uid = (int)$_SESSION['uid'];
@@ -136,8 +150,11 @@ function attempt_login(string $username, string $password): ?array {
     $ok = password_verify($password, $u['password']);
   }
   if (!$ok) return null;
+  $counter = !empty(body()['counter']);          // sent by the sign-in on kiosk.php only
+  if ($counter && !in_array($u['role'], ['sales','admin','accounts'], true)) fail('That account cannot run the counter', 403);
   session_regenerate_id(true);
   $_SESSION['uid'] = (int)$u['id'];
+  if ($counter) $_SESSION['counter_only'] = 1; else unset($_SESSION['counter_only']);
   audit((int)$u['id'], $u['name'], 'Login', 'users', (int)$u['id'], null);
   return $u;
 }

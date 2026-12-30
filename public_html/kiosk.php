@@ -51,6 +51,12 @@ ini_set('session.cookie_lifetime', (string)KIOSK_STAY);   // survives a close
 
 require_once __DIR__ . '/lib.php';
 
+// The other page this tablet is used for: the gate and arrivals page of ZAS. It
+// has its own sign-in; this is only the way there. "canteen=1" tells that page
+// to show the button that comes back here.
+const SWAP_URL = 'https://invoice.thqlinen.com/att/?canteen=1';
+const SWAP_ICON = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h15l-4-4M20 16H5l4 4"/></svg>';
+
 $me = current_user();
 $ok = $me && in_array($me['role'], ['sales','admin','accounts'], true);
 $sup = $me && in_array($me['role'], ['admin','accounts'], true);   // may cancel / refund
@@ -113,14 +119,23 @@ button{font-family:inherit;cursor:pointer}
 .bar .who{margin-left:auto;color:#8A93A6;font-size:13px}
 .chip{padding:9px 16px;border-radius:12px;border:1px solid rgba(255,255,255,.14);background:rgba(255,255,255,.06);color:#EDF1F8;font-size:13px;font-weight:500;white-space:nowrap}
 .chip:hover{border-color:rgba(255,176,32,.5)}
+/* the way to the other page: blue, so it is never taken for an ordering button */
+.swap{display:inline-flex;align-items:center;justify-content:center;gap:9px;padding:9px 16px;border-radius:12px;border:1px solid rgba(120,185,255,.45);background:linear-gradient(135deg,#1E63C4,#2F8BF0);color:#fff;font:700 13px 'Space Grotesk',sans-serif;white-space:nowrap;text-decoration:none;box-shadow:0 4px 16px rgba(47,139,240,.28);transition:transform .15s,box-shadow .15s}
+.swap:hover{box-shadow:0 6px 22px rgba(47,139,240,.45)}
+.swap:active{transform:scale(.96)}
+.swap svg{flex:none;transition:transform .3s}.swap:hover svg{transform:rotate(180deg)}
+.signin .swap{display:flex;margin-top:14px;padding:13px;border-radius:14px;font-size:15px}
 /* On a tablet the counter still needs one clean line of buttons, so the
    cashier's name — which it can do without — is the thing that goes. */
 @media (max-width:900px){
   .bar{padding:10px 14px;gap:8px}
   .bar .brand{font-size:15px}
   .bar .who{display:none}
-  .chip{padding:8px 12px;font-size:12px}
+  .chip,.swap{padding:8px 12px;font-size:12px}
 }
+@media (min-width:901px) and (max-width:1200px){.bar{padding:12px 14px;gap:8px}.bar .who{display:none}.chip,.swap{padding:9px 11px;font-size:12px}}
+@media (max-width:1200px){.bar .swap{margin-left:auto}}
+@media (max-width:640px){.bar{flex-wrap:wrap}.bar .brand{flex:1 0 100%}}
 
 /* category buttons */
 .cats{display:flex;gap:8px;padding:12px 20px 0;overflow-x:auto;flex:none}
@@ -265,6 +280,7 @@ button{font-family:inherit;cursor:pointer}
     <input name="password" type="password" autocomplete="current-password" required>
     <button type="submit">Sign In</button>
     <div class="err" id="sierr"></div>
+    <a class="swap" href="<?= e(SWAP_URL) ?>" onclick="if(!navigator.onLine){document.getElementById('sierr').textContent='No internet. Try again';return false}"><?= SWAP_ICON ?> Go to Attendance</a>
   </form>
 </div>
 <script>
@@ -272,7 +288,7 @@ document.getElementById('si').addEventListener('submit', async function (ev) {
   ev.preventDefault();
   var fd = new FormData(this);
   var r = await fetch('api.php?a=login', { method:'POST', headers:{'Content-Type':'application/json'},
-    body: JSON.stringify({ username: fd.get('username'), password: fd.get('password') }) });
+    body: JSON.stringify({ username: fd.get('username'), password: fd.get('password'), counter: 1 }) });
   var j = await r.json();
   if (!j.ok) { document.getElementById('sierr').textContent = j.error || 'Sign-in failed'; return; }
   if (['sales','admin','accounts'].indexOf(j.role) < 0) {
@@ -288,6 +304,7 @@ document.getElementById('si').addEventListener('submit', async function (ev) {
   <div class="left">
     <div class="bar">
       <div class="brand">ZAS Canteen <span>· Counter</span></div>
+      <button class="swap" id="swap" onclick="swapPage()" title="Open the ZAS attendance page"><?= SWAP_ICON ?> Attendance</button>
       <div class="who"><?= e($me['name']) ?> · <?= e($me['role']) ?></div>
       <button class="chip" id="sync" onclick="syncWorkers()" title="Bring new workers and changes from ZAS now">🔄 Sync workers</button>
       <button class="chip" onclick="openRecent()">Today's card orders</button>
@@ -342,6 +359,17 @@ document.getElementById('si').addEventListener('submit', async function (ev) {
 <script src="<?= asset('app.js') ?>"></script>
 <script>
 var SUP = <?= $sup ? 'true' : 'false' ?>;
+// Given with the page. The shared boot() asks api.php, which a counter sign-in cannot open.
+window.CSRF = <?= json_encode(csrf_token()) ?>;
+// Sign out stays on this page instead of going to the main login.
+window.logout = async function () { try { await kapi('kiosk_logout', {}, true) } catch (e) {} location.href = 'kiosk.php' };
+function swapPage() {
+  if (CART.length) { toast('Finish or clear this order first', true); return }
+  if (!navigator.onLine) { toast('No internet. Try again', true); return }
+  reset(); busy(true); location.href = <?= json_encode(SWAP_URL) ?>;
+}
+// Coming back with the browser's Back button must not find the screen still busy.
+window.addEventListener('pageshow', function (e) { if (e.persisted) location.reload() });
 var MENU = [], PHOTOS = {}, CART = [], PERSON = null, FP = '', IDLE = null, RCPT = null, CAT = '', TOPN = 10;
 
 // Same contract as app.js's api(), pointed at the kiosk's own endpoint so that
@@ -825,7 +853,7 @@ setInterval(function () {
 })(0);
 
 // ---------------------------------------------------------------------------
-boot().then(function () { return loadMenu().catch(function () {}) }).then(function () { reset(); syncWorkers(true) });
+loadMenu().catch(function () {}).then(function () { reset(); syncWorkers(true) });
 </script>
 <?php endif; ?>
 </body>
