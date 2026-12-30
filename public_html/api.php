@@ -519,11 +519,11 @@ case 'queue': {
   $orders = $st->fetchAll();
   if ($orders) {
     $ids = implode(',', array_map(fn($o)=>(int)$o['id'], $orders));
-    $items = db()->query("SELECT oi.order_id,oi.item_name AS name_snapshot,NULL AS name_urdu_snapshot,
+    $items = menu_rows("SELECT oi.order_id,oi.item_name AS name_snapshot,m.name_urdu,
                           oi.quantity AS qty,oi.price AS price_snapshot,oi.is_comp,c.icon AS emoji
                           FROM order_items oi LEFT JOIN menu_items m ON m.id=oi.menu_item_id
                           LEFT JOIN categories c ON c.name=m.category
-                          WHERE oi.order_id IN ($ids)")->fetchAll();
+                          WHERE oi.order_id IN ($ids)");
     $no = order_numbers(array_column($orders, 'id'));
     foreach ($orders as &$o) {
       $o['token'] = $no[$o['id']] ?? $o['id'];

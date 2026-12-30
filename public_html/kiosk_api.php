@@ -43,6 +43,18 @@ if (in_array($a, $READ, true) && !empty($_SESSION['csrf'])) session_write_close(
 // These may wait for ZAS, and must not hold up the cashier's next request.
 if (in_array($a, ['kiosk_card', 'kiosk_check', 'kiosk_sync'], true)) session_write_close();
 
+// A menu query that reads the Urdu dish name (m.name_urdu). Until Admin has saved a
+// dish for the first time that column is not there, and it reads as empty. The same
+// lines as in api.php, repeated so that this file works whichever was uploaded first.
+function dish_rows(string $sql, array $args): array {
+  try { $st = db()->prepare($sql); $st->execute($args); }
+  catch (PDOException $e) {
+    if ($e->getCode() !== '42S22') throw $e;
+    $st = db()->prepare(str_replace('m.name_urdu', 'NULL AS name_urdu', $sql)); $st->execute($args);
+  }
+  return $st->fetchAll();
+}
+
 /** The card fingerprint this request is about. */
 function kiosk_fp(): string {
   $fp = strtolower(trim((string)(body()['card'] ?? '')));
@@ -87,15 +99,13 @@ case 'kiosk_menu': {
   $sk = sales_kitchen_id();
   $rows = [];
   if ($sk) {
-    $st = db()->prepare("SELECT m.id, m.name, m.price, m.category, c.icon AS emoji,
+    $rows = dish_rows("SELECT m.id, m.name, m.name_urdu, m.price, m.category, c.icon AS emoji,
                            COALESCE(i.quantity,0) AS stock
                          FROM menu_items m
                          LEFT JOIN categories c ON c.name = m.category
                          LEFT JOIN inventory i ON i.menu_item_id = m.id AND i.kitchen_id = ?
                          WHERE m.status = 'active' AND m.menu_group = 'standard' AND i.quantity >= 1
-                         ORDER BY m.name");
-    $st->execute([$sk]);
-    $rows = $st->fetchAll();
+                         ORDER BY m.name", [$sk]);
     // Pieces sold in four weeks, kept ten minutes: the order hardly moves.
     $sold = cache_remember('kiosk:sold28', 600, function () {
       $out = [];

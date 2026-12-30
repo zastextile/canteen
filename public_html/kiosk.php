@@ -88,7 +88,7 @@ if (session_status() === PHP_SESSION_ACTIVE) $_SESSION['kiosk_seen'] = time();
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>ZAS Canteen — Counter</title>
 <meta name="theme-color" content="#06080F">
-<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Noto+Naskh+Arabic:wght@400;600;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Noto+Naskh+Arabic:wght@400;600;700&family=Noto+Nastaliq+Urdu:wght@400;700&display=swap" rel="stylesheet">
 <style>
 *{box-sizing:border-box;margin:0}
 html,body{height:100%}
@@ -158,6 +158,10 @@ button{font-family:inherit;cursor:pointer}
 .dish .ph{object-fit:cover;display:block}
 .dish .em{display:grid;place-items:center;font-size:62px}
 .dish .nm{flex:1;padding:10px 13px 2px;font-size:16px;font-weight:700;line-height:1.25}
+.ur{font-family:'Noto Nastaliq Urdu','Jameel Noori Nastaleeq','Urdu Typesetting','Noto Naskh Arabic',serif;font-size:16px;line-height:2.1;color:#B9C2D4;text-align:right;overflow-wrap:anywhere}
+.dish .nm.two{flex:none}
+.dish .ur{flex:1;padding:0 13px}
+.line .ur{font-size:14px;color:#8A93A6;text-align:left}
 .dish .pr{display:flex;justify-content:space-between;align-items:baseline;gap:6px;padding:2px 13px 12px;font-size:18px;font-weight:700;color:#FFB020;white-space:nowrap}
 .dish .pr small{font-size:12px;font-weight:500;color:#8A93A6}
 .dish .pr small.low{color:#FF8080}
@@ -547,13 +551,14 @@ window.setCat = function (i) {
 };
 var CATS = [];
 
+function urdu(t) { return t ? '<div class="ur" lang="ur" dir="rtl">' + esc(t) + '</div>' : '' }
 function dishCard(m, tag) {
   var stock = Math.floor(+m.stock), picked = inCart(+m.id), left = stock - picked, p = PHOTOS[String(m.id)];
   return '<button class="dish' + (picked ? ' pick' : '') + '" data-id="' + m.id + '" onclick="add(' + m.id + ')">' +
     (p ? '<img class="ph" src="' + esc(p) + '" alt="">' : '<div class="em">' + esc(m.emoji || '🍽') + '</div>') +
     (tag ? '<div class="tag">' + tag + '</div>' : '') +
     (picked ? '<div class="n">' + picked + '</div>' : '') +
-    '<div class="nm">' + esc(m.name) + '</div>' +
+    '<div class="nm' + (m.name_urdu ? ' two' : '') + '">' + esc(m.name) + '</div>' + urdu(m.name_urdu) +
     '<div class="pr"><span>' + money(m.price) + '</span><small' + (left <= 5 ? ' class="low"' : '') + '>' +
       (left > 0 ? (left <= 5 ? 'only ' : '') + left + ' left' : 'no more') + '</small></div></button>';
 }
@@ -607,7 +612,7 @@ window.add = function (id) {
   if (!m) return;
   var c = CART.find(function (x) { return x.id === id });
   if (Math.floor(+m.stock) - (c ? c.qty : 0) <= 0) return;
-  if (c) c.qty++; else CART.push({ id: id, name: m.name, price: +m.price, qty: 1 });
+  if (c) c.qty++; else CART.push({ id: id, name: m.name, ur: m.name_urdu, price: +m.price, qty: 1 });
   sfx.tick(); resetIdle(); paint();
 };
 window.step = function (id, by) {
@@ -675,7 +680,7 @@ function paint() {
     box.innerHTML = '<div class="none">Choose your food<br><span class="urdu">کھانا منتخب کریں</span></div>';
   } else {
     box.innerHTML = CART.map(function (c) {
-      return '<div class="line"><div class="n">' + esc(c.name) + '</div>' +
+      return '<div class="line"><div class="n">' + esc(c.name) + urdu(c.ur) + '</div>' +
         '<div class="amt">' + money(c.price * c.qty) + '</div>' +
         '<div class="s">' + money(c.price) + ' each</div>' +
         '<div class="step"><button onclick="step(' + c.id + ',-1)">−</button>' +

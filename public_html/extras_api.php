@@ -42,6 +42,18 @@ require_once __DIR__ . '/wallet_auto.php';  // the weekly wallet plans
 
 const TOPUP_MAX = 5;   // most the counter may add in one press
 
+// A menu query that reads the Urdu dish name (m.name_urdu). Until Admin has saved a
+// dish for the first time that column is not there, and it reads as empty. The same
+// lines as in api.php, repeated so that this file works whichever was uploaded first.
+function dish_rows(string $sql, array $args): array {
+  try { $st = db()->prepare($sql); $st->execute($args); }
+  catch (PDOException $e) {
+    if ($e->getCode() !== '42S22') throw $e;
+    $st = db()->prepare(str_replace('m.name_urdu', 'NULL AS name_urdu', $sql)); $st->execute($args);
+  }
+  return $st->fetchAll();
+}
+
 // How well a dish sells: how many of it went out over the last four weeks.
 // Four weeks because a canteen's week is not the same on a Monday as on a
 // Friday, and four of them smooths that out without reaching back so far that
@@ -317,15 +329,13 @@ case 'stock': {
   $sk = sales_kitchen_id();
   if (!$sk) json_out(['ok' => true, 'rows' => [], 'max' => TOPUP_MAX]);
 
-  $st = db()->prepare("SELECT m.id AS menu_item_id, COALESCE(i.quantity, 0) AS qty,
-                              m.name, NULL AS name_urdu, c.icon AS emoji, m.price
+  $rows = dish_rows("SELECT m.id AS menu_item_id, COALESCE(i.quantity, 0) AS qty,
+                              m.name, m.name_urdu, c.icon AS emoji, m.price
                          FROM menu_items m
                          LEFT JOIN inventory i ON i.menu_item_id = m.id AND i.kitchen_id = ?
                          LEFT JOIN categories c ON c.name = m.category
                         WHERE m.status = 'active'
-                        ORDER BY m.name");
-  $st->execute([$sk]);
-  $rows = $st->fetchAll();
+                        ORDER BY m.name", [$sk]);
 
   // The order the cook needs to read it in, owner's words (17 Dec 2026): the
   // ones that have run out first, best-seller first among them, so he can see

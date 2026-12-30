@@ -9,7 +9,7 @@ $me = page_guard('sales');
 <title>ZAS Canteen — سیلز</title>
 <meta name="theme-color" content="#06080F">
 <link rel="manifest" href="manifest.json">
-<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Noto+Naskh+Arabic:wght@400;600;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Noto+Naskh+Arabic:wght@400;600;700&family=Noto+Nastaliq+Urdu:wght@400;700&display=swap" rel="stylesheet">
 <style>
 *{box-sizing:border-box;margin:0}
 body{background:#06080F;color:#EDF1F8;font-family:'Noto Naskh Arabic',serif;min-height:100vh;padding-bottom:86px;overflow-x:hidden}
@@ -64,6 +64,9 @@ h1{font-size:22px}
 .it .pic{position:relative;width:72px;height:90px;flex:none;border-radius:14px;background:#141A2A;display:grid;place-items:center;font-size:36px;overflow:hidden}
 .it .pic img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
 .it .nm{flex:1;min-width:0;font-family:'Space Grotesk','Noto Naskh Arabic',sans-serif;font-size:18px;font-weight:700;line-height:1.3;overflow-wrap:anywhere}
+/* a dish with an Urdu name: that first, the English under it */
+.nast{font-family:'Noto Nastaliq Urdu','Jameel Noori Nastaleeq','Urdu Typesetting','Noto Naskh Arabic',serif;line-height:2;font-weight:700}
+.en{display:block;font:500 14px/1.3 'Space Grotesk',sans-serif;color:#8A93A6}
 .it .left{flex:none;min-width:58px;text-align:center;border-radius:13px;padding:4px 10px 5px;background:rgba(61,214,140,.13);color:#3DD68C;font-size:12px;line-height:1.3}
 .it .left b{display:block;font-family:'Space Grotesk',sans-serif;font-size:23px;line-height:1.15}
 .it .left.low{background:rgba(255,176,32,.15);color:#FFB020}
@@ -202,7 +205,7 @@ function paintQueue(rows){
         '<div class="timer latin '+(t.late?'late':'')+'">⏱ '+t.txt+' · 🕐 '+clock(o.placed_at)+'</div></div>'+
         '<div class="foods">'+(o.items||[]).map(function(i){
           return '<div class="fd"><div class="em">'+esc(i.emoji||'🍽')+'</div>'+
-                 '<div class="qn">'+(urduNum[i.qty]||i.qty)+' '+esc(i.name_urdu_snapshot||i.name_snapshot)+'</div></div>';
+                 '<div class="qn">'+(urduNum[i.qty]||i.qty)+' '+dn(i.name_urdu,i.name_snapshot)+'</div></div>';
         }).join('')+'</div>'+
         '<div class="acts">'+
           (o.status==='pending'?'<button class="prep" onclick="setStatus('+o.id+',\'preparing\')">تیار کریں</button>':'')+
@@ -259,6 +262,7 @@ async function tapi(action,data){
 // that is exactly the dish the counter needs to put back on — and api.php, the
 // file every screen depends on, is left untouched.
 var TMAX=5,PICS=null,STEP={};      // STEP: chosen amounts, kept when the list redraws itself
+function dn(ur,en){return ur?'<span class="nast" lang="ur">'+esc(ur)+'</span><bdi class="en" dir="ltr">'+esc(en)+'</bdi>':'<bdi>'+esc(en)+'</bdi>'}
 function n0(x){return Math.round(+x||0).toLocaleString('en-US')}
 function itemCard(r){
   var id=r.menu_item_id,q=Math.round(+r.qty),pic=PICS&&PICS[String(id)],act='';
@@ -271,7 +275,7 @@ function itemCard(r){
       '<button class="add" onclick="tadd('+id+')">شامل کریں</button></div>';
   return '<div class="it'+(q>0?'':' out')+'"><div class="top">'+
       '<div class="pic">'+(pic?'<img src="'+esc(pic.url)+'" alt="" loading="lazy">':(r.emoji||'🍽'))+'</div>'+
-      '<div class="mid"><div class="hd"><div class="nm"><bdi>'+esc(r.name_urdu||r.name)+'</bdi></div>'+
+      '<div class="mid"><div class="hd"><div class="nm">'+dn(r.name_urdu,r.name)+'</div>'+
       (q>0?'<div class="left'+(q<=5?' low':'')+'"><b>'+q+'</b>باقی</div>':'<div class="left none">ختم</div>')+'</div>'+act+'</div>'+
     '</div>'+
     '<div class="nums"><div class="t"><span>آج <b>'+n0(r.today_qty)+'</b></span><small dir="ltr">Rs '+n0(r.today_rs)+'</small></div>'+
