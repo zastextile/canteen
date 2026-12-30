@@ -103,8 +103,8 @@ button{font-family:inherit;cursor:pointer}
 .sicard .err{margin-top:12px;color:#FF5C5C;font-size:14px;text-align:center;min-height:18px}
 
 /* ---------- counter layout ---------- */
-.wrap{height:100%;display:grid;grid-template-columns:1fr 410px}
-@media (max-width:900px){.wrap{grid-template-columns:1fr;grid-template-rows:1fr auto}}
+.wrap{height:100%;display:grid;grid-template-columns:minmax(0,1fr) 360px}
+@media (max-width:900px){.wrap{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) auto}}
 
 .left{display:flex;flex-direction:column;min-height:0}
 .bar{display:flex;align-items:center;gap:12px;padding:12px 20px;border-bottom:1px solid rgba(255,255,255,.07)}
@@ -122,23 +122,33 @@ button{font-family:inherit;cursor:pointer}
   .chip{padding:8px 12px;font-size:12px}
 }
 
-.dishes{flex:1;overflow-y:auto;padding:16px 20px 24px}
+/* category buttons */
+.cats{display:flex;gap:8px;padding:12px 20px 0;overflow-x:auto;flex:none}
+.cats::-webkit-scrollbar{display:none}
+.cats button{flex:none;padding:10px 18px;border-radius:99px;border:1px solid rgba(255,255,255,.12);background:rgba(255,255,255,.05);color:#C3CBDB;font-size:15px;font-weight:700}
+.cats button.on{background:#FFB020;border-color:#FFB020;color:#1A1205}
+
+.dishes{flex:1;min-height:0;overflow-y:auto;padding:14px 20px 24px}
 .dishes::-webkit-scrollbar{width:10px}
 .dishes::-webkit-scrollbar-thumb{background:rgba(255,255,255,.12);border-radius:8px}
-.cat{font-size:12px;letter-spacing:1.6px;text-transform:uppercase;color:#8A93A6;margin:18px 0 10px}
+.cat{display:flex;align-items:baseline;gap:10px;font-size:19px;font-weight:700;margin:22px 0 11px}
 .cat:first-child{margin-top:0}
-.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(168px,1fr));gap:12px}
-.dish{position:relative;text-align:left;padding:0;overflow:hidden;border-radius:20px;border:1px solid rgba(255,255,255,.1);background:rgba(255,255,255,.05);color:#EDF1F8;transition:transform .12s,border-color .12s}
+.cat .urdu{font-size:16px;font-weight:600;color:#8A93A6}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(172px,1fr));gap:14px}
+.dish{position:relative;display:flex;flex-direction:column;text-align:left;padding:0;overflow:hidden;border-radius:20px;border:1px solid rgba(255,255,255,.1);background:#101624;color:#EDF1F8;transition:transform .12s,border-color .12s}
 .dish:active{transform:scale(.97)}
-.dish.pick{border-color:#FFB020;box-shadow:0 0 0 1px #FFB020 inset}
-.dish:disabled{opacity:.34;cursor:not-allowed}
-.dish .ph{width:100%;height:96px;object-fit:cover;display:block;background:#141A29}
-.dish .em{height:96px;display:grid;place-items:center;font-size:46px;background:#141A29}
-.dish .nm{padding:9px 12px 2px;font-size:15px;font-weight:500;line-height:1.3}
-.dish .pr{padding:0 12px 11px;font-size:17px;font-weight:700;color:#FFB020}
-.dish .bg{position:absolute;top:8px;right:8px;padding:3px 9px;border-radius:9px;font-size:11px;font-weight:700;background:rgba(6,8,15,.82);backdrop-filter:blur(6px)}
-.dish .bg.low{color:#FF8080}
-.dish .bg.have{background:#FFB020;color:#1A1205}
+.dish.pick{border-color:#FFB020;box-shadow:0 0 0 2px #FFB020,0 6px 24px rgba(255,176,32,.22)}
+/* Dish photos are saved 4:5, so the frame is nearly square and little is lost. */
+.dish .ph,.dish .em{width:100%;aspect-ratio:7/6;background:#141A29}
+.dish .ph{object-fit:cover;display:block}
+.dish .em{display:grid;place-items:center;font-size:62px}
+.dish .nm{flex:1;padding:10px 13px 2px;font-size:16px;font-weight:700;line-height:1.25}
+.dish .pr{display:flex;justify-content:space-between;align-items:baseline;gap:6px;padding:2px 13px 12px;font-size:18px;font-weight:700;color:#FFB020;white-space:nowrap}
+.dish .pr small{font-size:12px;font-weight:500;color:#8A93A6}
+.dish .pr small.low{color:#FF8080}
+.dish .n{position:absolute;top:9px;right:9px;min-width:42px;height:42px;padding:0 10px;border-radius:21px;background:#FFB020;color:#1A1205;font-size:21px;font-weight:700;display:grid;place-items:center;box-shadow:0 4px 14px rgba(0,0,0,.45)}
+.dish .tag{position:absolute;top:9px;left:9px;padding:4px 10px;border-radius:99px;font-size:12px;font-weight:700;background:rgba(6,8,15,.84);color:#FFD98A}
+.empty{height:100%;display:grid;place-items:center;text-align:center;color:#8A93A6;font-size:22px;line-height:1.8}
 
 /* ---------- right pane ---------- */
 .right{background:#0B0F1A;border-left:1px solid rgba(255,255,255,.07);display:flex;flex-direction:column;min-height:0}
@@ -155,34 +165,36 @@ button{font-family:inherit;cursor:pointer}
 .tap p{color:#8A93A6;font-size:15px;margin-top:8px;line-height:1.6}
 .tap .hint{margin-top:18px;min-height:22px;font-size:14px;color:#FF8080;font-weight:500}
 
-.person{padding:16px 20px;border-bottom:1px solid rgba(255,255,255,.07)}
-.person .phead{display:flex;gap:14px;align-items:center}
-.person .pwho{min-width:0;flex:1}
-/* The face. Fixed size so the panel never jumps between a worker who has a
-   photo and one who does not; the initials sit in the same circle. */
-.person .face{width:64px;height:80px;flex:none;border-radius:12px;overflow:hidden;
-  background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.12);
-  display:grid;place-items:center;font-size:24px;font-weight:700;color:#8A93A6}
+/* The worker: one small badge in the top corner. Face, name, a big code number
+   and a big balance; everything else on the screen belongs to the food. */
+.person{padding:12px 14px 13px;border-bottom:1px solid rgba(255,255,255,.07);background:linear-gradient(160deg,rgba(255,176,32,.09),transparent 70%)}
+.person .phead{display:flex;gap:12px;align-items:stretch}
+.person .face{width:64px;height:80px;flex:none;border-radius:13px;overflow:hidden;background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.14);display:grid;place-items:center;font-size:24px;font-weight:700;color:#8A93A6}
 .person .face img{width:100%;height:100%;object-fit:cover;display:block}
-.person .nm{font-size:23px;font-weight:700;line-height:1.3}
-.person .meta{color:#8A93A6;font-size:13px;margin-top:3px}
-.person .lim{margin-top:13px;font-size:14px;display:flex;justify-content:space-between;align-items:baseline}
-.person .lim b{font-size:19px;color:#3DD68C}
-.person .lim b.tight{color:#FFB020}
-.person .lim b.out{color:#FF5C5C}
-.track{height:7px;border-radius:5px;background:rgba(255,255,255,.1);margin-top:8px;overflow:hidden}
+.person .pwho{min-width:0;flex:1;display:flex;flex-direction:column;justify-content:space-between}
+.person .nm{font-size:16px;font-weight:700;line-height:1.25;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.person .meta{color:#8A93A6;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-height:15px}
+.person .two{display:flex;justify-content:space-between;align-items:flex-end;gap:10px}
+.person .two small{display:block;font-size:11px;color:#8A93A6;line-height:1.2}
+.person .two b{display:block;font-size:25px;line-height:1.1;white-space:nowrap}
+.person .two .bal{text-align:right}
+.person .bal b{color:#3DD68C}
+.person .bal b.tight{color:#FFB020}
+.person .bal b.out{color:#FF5C5C}
+.track{height:5px;border-radius:5px;background:rgba(255,255,255,.1);margin-top:10px;overflow:hidden}
 .track i{display:block;height:100%;border-radius:5px;background:linear-gradient(90deg,#FFB020,#F07818);transition:width .35s}
+.tap.nudge{animation:nudge .45s}
+@keyframes nudge{25%{transform:translateX(-9px)}50%{transform:translateX(8px)}75%{transform:translateX(-5px)}}
 
-.cart{flex:1;overflow-y:auto;padding:8px 20px}
-.cart .none{color:#8A93A6;text-align:center;padding:40px 10px;font-size:15px}
-.line{display:flex;align-items:center;gap:10px;padding:11px 0;border-bottom:1px solid rgba(255,255,255,.06)}
-.line .t{flex:1;min-width:0}
-.line .t .n{font-size:15px;font-weight:500}
-.line .t .s{font-size:12px;color:#8A93A6;margin-top:2px}
+.cart{flex:1;min-height:0;overflow-y:auto;padding:4px 16px}
+.cart .none{color:#8A93A6;text-align:center;padding:40px 10px;font-size:16px;line-height:1.8}
+.line{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 10px;align-items:center;padding:11px 0;border-bottom:1px solid rgba(255,255,255,.06)}
+.line .n{font-size:15px;font-weight:700;line-height:1.3}
+.line .s{font-size:12px;color:#8A93A6}
+.line .amt{text-align:right;font-size:16px;font-weight:700;white-space:nowrap}
 .step{display:flex;align-items:center;gap:2px}
-.step button{width:34px;height:34px;border-radius:10px;border:1px solid rgba(255,255,255,.14);background:rgba(255,255,255,.07);color:#EDF1F8;font-size:19px;font-weight:700;line-height:1}
+.step button{width:40px;height:36px;border-radius:11px;border:1px solid rgba(255,255,255,.14);background:rgba(255,255,255,.07);color:#EDF1F8;font-size:19px;font-weight:700;line-height:1}
 .step .q{min-width:34px;text-align:center;font-size:18px;font-weight:700}
-.line .amt{min-width:72px;text-align:right;font-size:16px;font-weight:700}
 
 .foot{padding:14px 20px max(14px,env(safe-area-inset-bottom));border-top:1px solid rgba(255,255,255,.07);background:rgba(255,255,255,.02)}
 .tot{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:12px}
@@ -280,6 +292,7 @@ document.getElementById('si').addEventListener('submit', async function (ev) {
       <button class="chip" onclick="openRecent()">Today's card orders</button>
       <button class="chip" onclick="logout()">Sign out</button>
     </div>
+    <div class="cats" id="cats"></div>
     <div class="dishes" id="dishes"></div>
   </div>
 
@@ -300,11 +313,13 @@ document.getElementById('si').addEventListener('submit', async function (ev) {
                loads, and initials for good if there is no photo. -->
           <div class="face" id="pface"><span id="pini"></span></div>
           <div class="pwho">
-            <div class="nm" id="pnm"></div>
-            <div class="meta" id="pmeta"></div>
+            <div><div class="nm" id="pnm"></div><div class="meta" id="pmeta"></div></div>
+            <div class="two">
+              <div><small>Code</small><b id="pcode"></b></div>
+              <div class="bal"><small id="plbl">Balance</small><b id="plim"></b></div>
+            </div>
           </div>
         </div>
-        <div class="lim"><span>Left this week</span><b id="plim"></b></div>
         <div class="track"><i id="pbar"></i></div>
       </div>
       <div class="cart" id="cart"></div>
@@ -312,7 +327,7 @@ document.getElementById('si').addEventListener('submit', async function (ev) {
         <div class="tot"><span>Total</span><b id="tot">PKR 0</b></div>
         <div class="acts">
           <button class="go" id="go" onclick="placeOrder()" disabled>Confirm</button>
-          <button class="clr" onclick="clearAll()">Clear</button>
+          <button class="clr" id="clr" onclick="clearAll()">Exit</button>
         </div>
         <div class="warn" id="warn"></div>
       </div>
@@ -326,11 +341,11 @@ document.getElementById('si').addEventListener('submit', async function (ev) {
 <script src="<?= asset('app.js') ?>"></script>
 <script>
 var SUP = <?= $sup ? 'true' : 'false' ?>;
-var MENU = [], PHOTOS = {}, CART = [], PERSON = null, FP = '', IDLE = null, RCPT = null;
+var MENU = [], PHOTOS = {}, CART = [], PERSON = null, FP = '', IDLE = null, RCPT = null, CAT = '', TOPN = 10;
 
 // Same contract as app.js's api(), pointed at the kiosk's own endpoint so that
 // api.php — which every live screen uses — needed no change at all.
-async function kapi(action, data) {
+async function kapi(action, data, quiet) {
   var init = data
     ? { method:'POST', headers:{'Content-Type':'application/json','X-CSRF':window.CSRF||''},
         body: JSON.stringify(data) }
@@ -338,7 +353,7 @@ async function kapi(action, data) {
   var r = await fetch('kiosk_api.php?a=' + action, init);
   if (r.status === 401) { location.reload(); throw new Error('signed out') }
   var j = await r.json();
-  if (!j.ok) { toast(j.error || 'Error', true); throw new Error(j.error || 'kiosk api error') }
+  if (!j.ok) { if (!quiet) toast(j.error || 'Error', true); throw new Error(j.error || 'kiosk api error') }
   return j;
 }
 
@@ -409,16 +424,21 @@ async function onCard(digits) {
   digits = null;
   busy(true);
   try {
+    // The stock is read again with every card, so this worker sees what is there now.
+    var fresh = loadMenu().catch(function () {});
     var j = await kapi('kiosk_card', { card: f });
+    await fresh;
     if (!j.allowed) { reset(); sfx.tick(); hint(j.message); return }
-    FP = f; PERSON = j; CART = [];
+    FP = f; PERSON = j; CART = []; CAT = '';
+    document.getElementById('dishes').scrollTop = 0;
     paint(); resetIdle(); sfx.whoosh();
   } catch (e) { reset() }
   finally { busy(false) }
 }
 
 function reset() {
-  FP = ''; PERSON = null; CART = [];
+  FP = ''; PERSON = null; CART = []; CAT = '';
+  document.getElementById('dishes').scrollTop = 0;
   document.getElementById('tap').hidden = false;
   document.getElementById('live').hidden = true;
   clearTimeout(IDLE);
@@ -437,41 +457,73 @@ function resetIdle() {
 // ---------------------------------------------------------------------------
 //  Menu
 // ---------------------------------------------------------------------------
+var MENUSIG = '';
 async function loadMenu() {
-  var j = await kapi('kiosk_menu');
+  var j = await kapi('kiosk_menu', null, true), sig = JSON.stringify([j.rows, j.photos]);
+  if (sig === MENUSIG) return;            // nothing changed: leave the screen alone
+  MENUSIG = sig;
   MENU = j.rows || [];
   PHOTOS = j.photos || {};
   paintDishes();
 }
-function inCart(id) { var c = CART.find(function (x) { return x.id === id }); return c ? c.qty : 0 }
+// Stock is changed by the kitchen, the manager and the other counters too. While
+// nobody is being served, look every half minute; a finished dish goes, a dish
+// just made comes back.
+setInterval(function () {
+  if (!PERSON && !RCPT && !document.hidden) loadMenu().catch(function () {});
+}, 30000);
 
+function inCart(id) { var c = CART.find(function (x) { return x.id === id }); return c ? c.qty : 0 }
+window.setCat = function (i) {
+  CAT = i < 0 ? '' : CATS[i]; sfx.tick(); paintDishes();
+  document.getElementById('dishes').scrollTop = 0;
+};
+var CATS = [];
+
+function dishCard(m, tag) {
+  var stock = Math.floor(+m.stock), picked = inCart(+m.id), left = stock - picked, p = PHOTOS[String(m.id)];
+  return '<button class="dish' + (picked ? ' pick' : '') + '" data-id="' + m.id + '" onclick="add(' + m.id + ')">' +
+    (p ? '<img class="ph" src="' + esc(p) + '" alt="">' : '<div class="em">' + esc(m.emoji || '🍽') + '</div>') +
+    (tag ? '<div class="tag">' + tag + '</div>' : '') +
+    (picked ? '<div class="n">' + picked + '</div>' : '') +
+    '<div class="nm">' + esc(m.name) + '</div>' +
+    '<div class="pr"><span>' + money(m.price) + '</span><small' + (left <= 5 ? ' class="low"' : '') + '>' +
+      (left > 0 ? (left <= 5 ? 'only ' : '') + left + ' left' : 'no more') + '</small></div></button>';
+}
+
+// Only what is in stock, and each dish once. First one full block: this worker's
+// own favourites, then the best sellers. Then everything else, best seller first.
 function paintDishes() {
-  var box = document.getElementById('dishes');
-  if (!MENU.length) { box.innerHTML = '<div class="cat">No menu items</div>'; return }
-  var cats = [], by = {};
-  MENU.forEach(function (m) {
-    if (!by[m.category]) { by[m.category] = []; cats.push(m.category) }
-    by[m.category].push(m);
-  });
-  var h = '';
-  cats.forEach(function (c) {
-    h += '<div class="cat">' + esc(c) + '</div><div class="grid">';
-    by[c].forEach(function (m) {
-      var stock = Math.floor(+m.stock), picked = inCart(m.id);
-      var off = !PERSON || stock - picked <= 0;
-      var p = PHOTOS[String(m.id)];
-      h += '<button class="dish' + (picked ? ' pick' : '') + '"' + (off ? ' disabled' : '') +
-        ' onclick="add(' + m.id + ')">' +
-        (p ? '<img class="ph" src="' + esc(p) + '" alt="">'
-           : '<div class="em">' + esc(m.emoji || '🍽') + '</div>') +
-        '<div class="bg' + (picked ? ' have' : (stock <= 5 ? ' low' : '')) + '">' +
-          (picked ? picked + ' added' : stock + ' left') + '</div>' +
-        '<div class="nm">' + esc(m.name) + '</div>' +
-        '<div class="pr">' + money(m.price) + '</div>' +
-        '</button>';
+  var box = document.getElementById('dishes'), bar = document.getElementById('cats');
+  var rows = MENU.filter(function (m) { return Math.floor(+m.stock) >= 1 });
+  CATS = [];
+  rows.forEach(function (m) { if (CATS.indexOf(m.category) < 0) CATS.push(m.category) });
+  CATS.sort();
+  if (CAT && CATS.indexOf(CAT) < 0) CAT = '';
+  bar.hidden = CATS.length < 2;
+  bar.innerHTML = '<button class="' + (CAT ? '' : 'on') + '" onclick="setCat(-1)">All</button>' +
+    CATS.map(function (c, i) { return '<button class="' + (c === CAT ? 'on' : '') + '" onclick="setCat(' + i + ')">' + esc(c) + '</button>' }).join('');
+  if (!rows.length) {
+    box.innerHTML = '<div class="empty"><div>🍽<br>No food ready right now<br><span class="urdu">ابھی کوئی کھانا تیار نہیں</span></div></div>';
+    return;
+  }
+  var used = {}, h = '';
+  function sec(title, urdu, list) {
+    if (!list.length) return;
+    h += '<div class="cat">' + title + (urdu ? ' <span class="urdu">' + urdu + '</span>' : '') + '</div><div class="grid">' +
+      list.map(function (m) { return dishCard(m, used[m.id]) }).join('') + '</div>';
+  }
+  if (CAT) sec(esc(CAT), '', rows.filter(function (m) { return m.category === CAT }));
+  else {
+    var top = (PERSON && PERSON.favs || []).map(function (id) { return rows.find(function (m) { return +m.id === id }) }).filter(Boolean).slice(0, 4);
+    top.forEach(function (m) { used[m.id] = '❤️ Favourite' });
+    var fav = top.length;
+    rows.forEach(function (m) {
+      if (top.length < TOPN && !used[m.id] && +m.sold > 0) { used[m.id] = '🔥 Most selling'; top.push(m) }
     });
-    h += '</div>';
-  });
+    sec(fav ? '❤️ Your favourites and most selling' : '🔥 Most selling', fav ? 'آپ کی پسند' : 'سب سے زیادہ پسند', top);
+    sec(top.length ? 'More dishes' : 'Menu', top.length ? 'مزید کھانے' : '', rows.filter(function (m) { return !used[m.id] }));
+  }
   box.innerHTML = h;
 }
 
@@ -479,7 +531,11 @@ function paintDishes() {
 //  Cart
 // ---------------------------------------------------------------------------
 window.add = function (id) {
-  if (!PERSON) { hint('Tap a card first'); return }
+  if (!PERSON) {
+    var t = document.getElementById('tap');
+    t.classList.remove('nudge'); void t.offsetWidth; t.classList.add('nudge');
+    hint('Tap your card first'); return;
+  }
   var m = MENU.find(function (x) { return +x.id === id });
   if (!m) return;
   var c = CART.find(function (x) { return x.id === id });
@@ -491,12 +547,13 @@ window.step = function (id, by) {
   var i = CART.findIndex(function (x) { return x.id === id });
   if (i < 0) return;
   var m = MENU.find(function (x) { return +x.id === id });
-  if (by > 0 && m && Math.floor(+m.stock) - CART[i].qty <= 0) return;
+  if (by > 0 && (!m || Math.floor(+m.stock) - CART[i].qty <= 0)) return;
   CART[i].qty += by;
   if (CART[i].qty <= 0) CART.splice(i, 1);
   sfx.tick(); resetIdle(); paint();
 };
-window.clearAll = function () { CART = []; sfx.tick(); resetIdle(); paint() };
+// Clear empties the order; with nothing in it the same button ends the visit.
+window.clearAll = function () { if (!CART.length) { sfx.tick(); reset(); return } CART = []; sfx.tick(); resetIdle(); paint() };
 
 // The worker's face. Initials go in first so the panel is never empty, then
 // the picture replaces them if there is one. Drawn only when the person
@@ -534,35 +591,36 @@ function paint() {
   if (!PERSON) { paintDishes(); return }
 
   document.getElementById('pnm').textContent = PERSON.name;
-  document.getElementById('pmeta').textContent =
-    [PERSON.code ? 'Code ' + PERSON.code : '', PERSON.department || ''].filter(Boolean).join(' · ');
+  document.getElementById('pmeta').textContent = PERSON.department || '';
+  document.getElementById('pcode').textContent = PERSON.code || '—';
   paintFace();
 
   var total = cartTotal(), left = +PERSON.remaining - total, limit = +PERSON.limit || 1;
   var lb = document.getElementById('plim');
-  lb.textContent = money(Math.max(0, left)) + ' of ' + money(limit);
+  lb.textContent = money(Math.max(0, left));
+  document.getElementById('plbl').textContent = 'Balance · of ' + Math.round(limit).toLocaleString('en-PK');
   lb.className = left <= 0 ? 'out' : (left < limit * 0.25 ? 'tight' : '');
   document.getElementById('pbar').style.width =
     Math.max(0, Math.min(100, (Math.max(0, left) / limit) * 100)) + '%';
 
   var box = document.getElementById('cart');
   if (!CART.length) {
-    box.innerHTML = '<div class="none">Tap the dishes on the left<br><span class="urdu">کھانا منتخب کریں</span></div>';
+    box.innerHTML = '<div class="none">Choose your food<br><span class="urdu">کھانا منتخب کریں</span></div>';
   } else {
     box.innerHTML = CART.map(function (c) {
-      return '<div class="line">' +
-        '<div class="t"><div class="n">' + esc(c.name) + '</div>' +
-        '<div class="s">' + money(c.price) + ' each</div></div>' +
+      return '<div class="line"><div class="n">' + esc(c.name) + '</div>' +
+        '<div class="amt">' + money(c.price * c.qty) + '</div>' +
+        '<div class="s">' + money(c.price) + ' each</div>' +
         '<div class="step"><button onclick="step(' + c.id + ',-1)">−</button>' +
         '<div class="q">' + c.qty + '</div>' +
-        '<button onclick="step(' + c.id + ',1)">+</button></div>' +
-        '<div class="amt">' + money(c.price * c.qty) + '</div></div>';
+        '<button onclick="step(' + c.id + ',1)">+</button></div></div>';
     }).join('');
   }
 
   document.getElementById('tot').textContent = money(total);
   var over = total > +PERSON.remaining + 0.001;
   document.getElementById('go').disabled = !CART.length || over;
+  document.getElementById('clr').textContent = CART.length ? 'Clear' : 'Exit';
   document.getElementById('warn').textContent = over
     ? 'Over the weekly limit by ' + money(total - PERSON.remaining)
     : '';
@@ -585,10 +643,12 @@ window.placeOrder = async function () {
     showReceipt(j);
     sfx.chime();
     FP = ''; PERSON = null; CART = [];
-    loadMenu();                       // stock just came down
+    loadMenu().catch(function () {});   // stock just came down
   } catch (e) {
     // The error is already on screen. The cart is kept so the cashier can take
-    // a line off and try again rather than start over.
+    // a line off and try again rather than start over. The stock is read again,
+    // in case the reason was a dish that somebody else just finished.
+    loadMenu().catch(function () {});
   } finally { busy(false) }
 };
 
@@ -674,7 +734,7 @@ window.doCancel = async function (id) {
   var r = document.getElementById('cr' + id).value.trim();
   if (!r) { toast('Give a reason', true); return }
   busy(true);
-  try { await kapi('kiosk_cancel', { id: id, reason: r }); toast('Order cancelled'); closeSheet(); loadMenu() }
+  try { await kapi('kiosk_cancel', { id: id, reason: r }); toast('Order cancelled'); closeSheet(); loadMenu().catch(function () {}) }
   catch (e) {} finally { busy(false) }
 };
 window.askRefund = function (id, max) {
@@ -726,7 +786,7 @@ setInterval(function () {
 })(0);
 
 // ---------------------------------------------------------------------------
-boot().then(loadMenu).then(function () { reset() });
+boot().then(function () { return loadMenu().catch(function () {}) }).then(function () { reset() });
 </script>
 <?php endif; ?>
 </body>

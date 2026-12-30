@@ -52,8 +52,9 @@ case 'kiosk_ping': {
 }
 
 // ---------------------------------------------------------------------------
-//  The dish buttons: everything on the menu, with what the sales kitchen has
-//  left and the dish photo if one has been uploaded.
+//  The dish buttons: what the sales kitchen has in stock right now, best seller
+//  first, with the dish photo if one has been uploaded. A finished dish is not
+//  sent at all (owner, 30 Dec 2026: "do not show, even dim").
 // ---------------------------------------------------------------------------
 case 'kiosk_menu': {
   require_role('sales', 'admin', 'accounts');
@@ -65,10 +66,23 @@ case 'kiosk_menu': {
                          FROM menu_items m
                          LEFT JOIN categories c ON c.name = m.category
                          LEFT JOIN inventory i ON i.menu_item_id = m.id AND i.kitchen_id = ?
-                         WHERE m.status = 'active'
-                         ORDER BY m.category, m.name");
+                         WHERE m.status = 'active' AND i.quantity >= 1
+                         ORDER BY m.name");
     $st->execute([$sk]);
     $rows = $st->fetchAll();
+    // Pieces sold in four weeks, kept ten minutes: the order hardly moves.
+    $sold = cache_remember('kiosk:sold28', 600, function () {
+      $out = [];
+      foreach (db()->query("SELECT oi.menu_item_id id, SUM(oi.quantity) n
+                              FROM orders o JOIN order_items oi ON oi.order_id = o.id
+                             WHERE o.created_at >= NOW() - INTERVAL 28 DAY AND oi.menu_item_id IS NOT NULL
+                               AND o.status NOT IN ('Cancelled','Reversed')
+                             GROUP BY oi.menu_item_id") as $r) $out[(string)(int)$r['id']] = (float)$r['n'];
+      return $out;
+    }) ?: [];
+    foreach ($rows as &$r) $r['sold'] = (float)($sold[(string)$r['id']] ?? 0);
+    unset($r);
+    usort($rows, fn($x, $y) => ($y['sold'] <=> $x['sold']) ?: strcasecmp($x['name'], $y['name']));
   }
   // Same convention as the rest of the app: dish/<id>.webp on disk, no column
   // in the database, and a missing file just falls back to the category emoji.
@@ -116,7 +130,15 @@ case 'kiosk_card': {
   if (zas_face_state($id) === '') zas_face_fetch([$id]);
   $face = zas_face_state($id) === 'img' ? ('kiosk_api.php?a=kiosk_face&id=' . $id) : null;
 
-  json_out(['ok'=>true, 'allowed'=>true, 'employee_id'=>$id, 'customer_id'=>(int)$cu['id'],
+  // What this worker takes most, for the first row of the menu.
+  $fv = $d->prepare("SELECT oi.menu_item_id FROM orders o JOIN order_items oi ON oi.order_id = o.id
+                      WHERE o.customer_id = ? AND o.created_at >= NOW() - INTERVAL 90 DAY
+                        AND o.status NOT IN ('Cancelled','Reversed') AND oi.menu_item_id IS NOT NULL
+                      GROUP BY oi.menu_item_id ORDER BY SUM(oi.quantity) DESC, MAX(o.id) DESC LIMIT 10");
+  $fv->execute([(int)$cu['id']]);
+  $favs = array_map('intval', $fv->fetchAll(PDO::FETCH_COLUMN));
+
+  json_out(['ok'=>true, 'allowed'=>true, 'favs'=>$favs, 'employee_id'=>$id, 'customer_id'=>(int)$cu['id'],
             'name'=>$cu['name'], 'code'=>(string)$cu['employee_id'], 'department'=>$cu['department'],
             'limit'=>zas_rupees($limit), 'spent'=>zas_rupees($spent),
             'remaining'=>zas_rupees(max(0, $limit - $spent)), 'week_from'=>$week, 'face'=>$face]);
