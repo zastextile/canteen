@@ -289,6 +289,7 @@ document.getElementById('si').addEventListener('submit', async function (ev) {
     <div class="bar">
       <div class="brand">ZAS Canteen <span>· Counter</span></div>
       <div class="who"><?= e($me['name']) ?> · <?= e($me['role']) ?></div>
+      <button class="chip" id="sync" onclick="syncWorkers()" title="Bring new workers and changes from ZAS now">🔄 Sync workers</button>
       <button class="chip" onclick="openRecent()">Today's card orders</button>
       <button class="chip" onclick="logout()">Sign out</button>
     </div>
@@ -424,17 +425,55 @@ async function onCard(digits) {
   digits = null;
   busy(true);
   try {
-    // The stock is read again with every card, so this worker sees what is there now.
-    var fresh = loadMenu().catch(function () {});
+    // The stock is read again with every card, so this worker sees what is there
+    // now. Nobody waits for it: the menu on the screen is at most half a minute old.
+    loadMenu().catch(function () {});
     var j = await kapi('kiosk_card', { card: f });
-    await fresh;
     if (!j.allowed) { reset(); sfx.tick(); hint(j.message); return }
     FP = f; PERSON = j; CART = []; CAT = '';
     document.getElementById('dishes').scrollTop = 0;
     paint(); resetIdle(); sfx.whoosh();
+    checkCard(f);
   } catch (e) { reset() }
   finally { busy(false) }
 }
+
+// ZAS is asked while the worker is already choosing. A no closes the order
+// there and then; a changed limit, name or photo is put on the screen; and if
+// ZAS cannot be reached, Confirm will ask it again before anything is sold.
+async function checkCard(f) {
+  var j;
+  try { j = await kapi('kiosk_check', { card: f }, true) } catch (e) { return }
+  if (FP !== f || !PERSON) return;                       // already somebody else's turn
+  if (j.allowed === null) return;
+  if (!j.allowed || j.employee_id !== PERSON.employee_id) {
+    reset(); sfx.tick(); hint(j.message || 'This card has changed. Tap it again'); return;
+  }
+  var newFace = j.face !== PERSON.face, changed = newFace;
+  ['name', 'code', 'department', 'limit', 'remaining', 'face'].forEach(function (k) {
+    if (PERSON[k] !== j[k]) { PERSON[k] = j[k]; changed = true }
+  });
+  if (newFace) FACEFOR = null;
+  if (changed) paint();
+}
+
+// The whole worker list from ZAS: by itself when the screen opens and when the
+// list gets old, or at once with the button.
+async function syncWorkers(auto) {
+  var b = document.getElementById('sync');
+  if (!auto) { b.disabled = true; b.textContent = '🔄 Syncing…' }
+  try {
+    var j = await kapi('kiosk_sync', { auto: auto ? 1 : 0 }, !!auto);
+    b.title = j.at ? 'Last sync: ' + j.at : 'Not synced yet';
+    if (!auto) {
+      if (j.done) toast(j.total + ' workers ready' + (j.new ? ', ' + j.new + ' new' : '') + (j.gone ? ', ' + j.gone + ' removed' : ''));
+      else toast(j.message || 'Not synced', true);
+      loadMenu().catch(function () {});
+    }
+  } catch (e) {}
+  finally { if (!auto) { b.disabled = false; b.textContent = '🔄 Sync workers' } }
+}
+setInterval(function () { if (!PERSON) syncWorkers(true) }, 3600000);
 
 function reset() {
   FP = ''; PERSON = null; CART = []; CAT = '';
@@ -786,7 +825,7 @@ setInterval(function () {
 })(0);
 
 // ---------------------------------------------------------------------------
-boot().then(function () { return loadMenu().catch(function () {}) }).then(function () { reset() });
+boot().then(function () { return loadMenu().catch(function () {}) }).then(function () { reset(); syncWorkers(true) });
 </script>
 <?php endif; ?>
 </body>

@@ -14,7 +14,8 @@
 //  them. What marks it as a card order is simply that orders.zas_emp_id is set.
 //
 //  Roles: the cashier signs in (sales, accounts or admin). The EMPLOYEE never
-//  signs in — their card is checked with ZAS on every single tap.
+//  signs in: their card is checked with ZAS on every single tap. A card seen
+//  before opens from a saved copy while that check runs (see zas_link.php).
 // ============================================================================
 
 // The counter stays signed in until somebody presses Sign out. These two lines
@@ -39,6 +40,27 @@ if (!in_array($a, $READ, true)) check_csrf();
 // Read-only calls never write to the session, so the session lock is let go
 // early and the counter's polling cannot serialize behind itself.
 if (in_array($a, $READ, true) && !empty($_SESSION['csrf'])) session_write_close();
+// These may wait for ZAS, and must not hold up the cashier's next request.
+if (in_array($a, ['kiosk_card', 'kiosk_check', 'kiosk_sync'], true)) session_write_close();
+
+/** The card fingerprint this request is about. */
+function kiosk_fp(): string {
+  $fp = strtolower(trim((string)(body()['card'] ?? '')));
+  if (!preg_match('/^[0-9a-f]{64}$/', $fp)) fail('Card could not be read — tap again');
+  return $fp;
+}
+/** What the screen shows about a worker. The balance is worked out here, now. */
+function kiosk_worker(array $emp, array $cu): array {
+  $id    = (int)$emp['employee_id'];
+  $limit = (int)$emp['weekly_limit'];
+  $week  = zas_week_from();
+  $spent = zas_spent_paisa(db(), $id, $week);
+  return ['ok'=>true, 'allowed'=>true, 'employee_id'=>$id, 'customer_id'=>(int)$cu['id'],
+          'name'=>$cu['name'], 'code'=>(string)$cu['employee_id'], 'department'=>$cu['department'],
+          'limit'=>zas_rupees($limit), 'spent'=>zas_rupees($spent),
+          'remaining'=>zas_rupees(max(0, $limit - $spent)), 'week_from'=>$week,
+          'face'=>zas_face_state($id) === 'img' ? 'kiosk_api.php?a=kiosk_face&id=' . $id : null];
+}
 
 switch ($a) {
 
@@ -97,51 +119,58 @@ case 'kiosk_menu': {
 }
 
 // ---------------------------------------------------------------------------
-//  A card was tapped. Ask ZAS — every time, with no list of our own — and
-//  answer with the name to show and what is left of this week's limit.
+//  A card was tapped. A card ZAS has said yes to in the last week opens at once
+//  from the saved copy; the screen then calls kiosk_check. Any other card waits
+//  for ZAS here, once.
 // ---------------------------------------------------------------------------
 case 'kiosk_card': {
   require_role('sales', 'admin', 'accounts');
-  $fp = strtolower(trim((string)(body()['card'] ?? '')));
-  if (!preg_match('/^[0-9a-f]{64}$/', $fp)) fail('Card could not be read — tap again');
-
-  $r   = zas_card_check($fp);
-  $msg = zas_card_message($r);
+  $fp = kiosk_fp();
+  $w  = zas_worker($fp, ZAS_SAVED);
   // A refusal is a normal answer, not an error: the screen shows ZAS's own
   // wording and goes back to waiting for the next card.
-  if ($msg !== '') json_out(['ok'=>true, 'allowed'=>false, 'message'=>$msg]);
+  if (!$w['emp']) json_out(['ok'=>true, 'allowed'=>false, 'message'=>$w['msg']]);
 
-  $emp = $r['body'];
-  $id  = (int)($emp['employee_id'] ?? 0);
-  if ($id <= 0) { error_log('ZAS card check: allowed with no employee_id'); fail('ZAS answered unexpectedly — try again'); }
-  $limit = (array_key_exists('weekly_limit', $emp) && $emp['weekly_limit'] !== null)
-             ? (int)$emp['weekly_limit'] : ZAS_DEFAULT_WEEKLY_LIMIT;
-
-  $d     = db();
-  $cu    = zas_shadow_customer($d, $emp);
-  $week  = zas_week_from();
-  $spent = zas_spent_paisa($d, $id, $week);
-
-  // The face. Already on disk for anyone who has tapped before, so the usual
-  // tap costs nothing. The very first tap by a given person fetches it once —
-  // and only if the warm-up has not already done it — then it is there for
-  // good. If ZAS has no photo route yet, or no photo for them, this does
-  // nothing at all and the screen draws their initials instead.
-  if (zas_face_state($id) === '') zas_face_fetch([$id]);
-  $face = zas_face_state($id) === 'img' ? ('kiosk_api.php?a=kiosk_face&id=' . $id) : null;
-
+  $d  = db();
+  $cu = zas_shadow_customer($d, $w['emp']);
   // What this worker takes most, for the first row of the menu.
   $fv = $d->prepare("SELECT oi.menu_item_id FROM orders o JOIN order_items oi ON oi.order_id = o.id
                       WHERE o.customer_id = ? AND o.created_at >= NOW() - INTERVAL 90 DAY
                         AND o.status NOT IN ('Cancelled','Reversed') AND oi.menu_item_id IS NOT NULL
                       GROUP BY oi.menu_item_id ORDER BY SUM(oi.quantity) DESC, MAX(o.id) DESC LIMIT 10");
   $fv->execute([(int)$cu['id']]);
-  $favs = array_map('intval', $fv->fetchAll(PDO::FETCH_COLUMN));
+  json_out(kiosk_worker($w['emp'], $cu) + ['favs'=>array_map('intval', $fv->fetchAll(PDO::FETCH_COLUMN))]);
+}
 
-  json_out(['ok'=>true, 'allowed'=>true, 'favs'=>$favs, 'employee_id'=>$id, 'customer_id'=>(int)$cu['id'],
-            'name'=>$cu['name'], 'code'=>(string)$cu['employee_id'], 'department'=>$cu['department'],
-            'limit'=>zas_rupees($limit), 'spent'=>zas_rupees($spent),
-            'remaining'=>zas_rupees(max(0, $limit - $spent)), 'week_from'=>$week, 'face'=>$face]);
+// ---------------------------------------------------------------------------
+//  The check behind the scenes, straight after a tap: ask ZAS now, unless it
+//  has just said yes, and fetch a face we do not have. `allowed` is false when
+//  ZAS says no, and null when ZAS could not be asked.
+// ---------------------------------------------------------------------------
+case 'kiosk_check': {
+  require_role('sales', 'admin', 'accounts');
+  $w = zas_worker(kiosk_fp(), ZAS_FRESH);
+  if (!$w['emp']) json_out(['ok'=>true, 'allowed'=>$w['net'] ? null : false, 'message'=>$w['msg']]);
+  $id = (int)$w['emp']['employee_id'];
+  if (zas_face_state($id) === '') zas_face_fetch([$id]);
+  json_out(kiosk_worker($w['emp'], zas_shadow_customer(db(), $w['emp'])));
+}
+
+// ---------------------------------------------------------------------------
+//  Bring the whole worker list from ZAS. The Sync button always does it; the
+//  screen also asks by itself (auto) on opening and every hour, and that does
+//  something only when the list is more than six hours old.
+// ---------------------------------------------------------------------------
+case 'kiosk_sync': {
+  $me   = require_role('sales', 'admin', 'accounts');
+  $last = zas_synced_at();
+  if (!empty(body()['auto']) && $last && time() - strtotime($last) < 21600)
+    json_out(['ok'=>true, 'done'=>false, 'at'=>$last]);
+  $r = zas_sync_workers();
+  if (!$r['ok']) json_out(['ok'=>true, 'done'=>false, 'at'=>$last, 'message'=>$r['error']]);
+  if (empty(body()['auto']))
+    audit((int)$me['id'], $me['name'], "Workers synced from ZAS: {$r['total']} ({$r['new']} new, {$r['gone']} removed)", 'zas', 0, null);
+  json_out(['done'=>true] + $r);
 }
 
 // ---------------------------------------------------------------------------
@@ -217,17 +246,14 @@ case 'kiosk_order': {
   $sk = sales_kitchen_id();
   if (!$sk) fail('Canteen is closed (no active sales kitchen)');
 
-  // Ask ZAS again at Confirm. The tap's answer covers this one order and
-  // nothing more, and in the seconds since then HR may have switched the card
-  // off or changed the limit.
-  $r   = zas_card_check($fp);
-  $msg = zas_card_message($r);
-  if ($msg !== '') fail($msg);
-  $emp = $r['body'];
-  $eid = (int)($emp['employee_id'] ?? 0);
-  if ($eid <= 0) fail('ZAS answered unexpectedly — try again');
-  $limit = (array_key_exists('weekly_limit', $emp) && $emp['weekly_limit'] !== null)
-             ? (int)$emp['weekly_limit'] : ZAS_DEFAULT_WEEKLY_LIMIT;
+  // An order needs a yes from ZAS itself, never just the saved copy. The check
+  // made as the card was tapped counts for two minutes; after that, or if it did
+  // not get through, ZAS is asked again now. No answer, no sale.
+  $w = zas_worker($fp, ZAS_FRESH);
+  if (!$w['emp']) fail($w['msg']);
+  $emp   = $w['emp'];
+  $eid   = (int)$emp['employee_id'];
+  $limit = (int)$emp['weekly_limit'];
 
   $merged = [];
   foreach ($cart as $c) {

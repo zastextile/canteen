@@ -294,6 +294,149 @@ function zas_card_check(string $fp): array {
 }
 
 // ---------------------------------------------------------------------------
+//  THE SAVED COPY OF THE WORKERS (owner, 30 Dec 2026: a tap must open at once)
+//
+//  Asking ZAS takes a second or more, every tap. So the last answer for each
+//  card is kept here and a known card opens from it immediately, while ZAS is
+//  asked in the background. The saved copy only ever OPENS the screen. It never
+//  sells anything: an order needs a yes from ZAS less than ZAS_FRESH seconds
+//  old, and gets it from that background check or, failing that, asks again.
+//
+//  The balance is not in here. It is always worked out from the canteen's own
+//  orders at that moment.
+//
+//  The card fingerprint is not stored as it is: a card number is short enough to
+//  be guessed back from it. What is stored is that fingerprint locked with the
+//  link key, which lives in config.php and never in the database.
+//
+//  If anything here fails, everything falls back to asking ZAS, as before.
+// ---------------------------------------------------------------------------
+const ZAS_FRESH  = 120;          // seconds a yes from ZAS is good for an order
+const ZAS_SAVED  = 7 * 86400;    // seconds a saved copy may still open the screen
+
+function zas_saved_key(string $fp): string { return hash_hmac('sha256', $fp, 'saved-card|' . ZAS_CARD_KEY); }
+
+/** Run something on the saved copy; makes the table the first time. null = not possible. */
+function zas_saved_try(callable $fn) {
+  if (!defined('ZAS_CARD_KEY') || ZAS_CARD_KEY === '') return null;
+  try {
+    try { return $fn(db()); }
+    catch (PDOException $e) {
+      if ($e->getCode() !== '42S02' || db()->inTransaction()) throw $e;      // 42S02 = no such table
+      db()->exec("CREATE TABLE IF NOT EXISTS zas_workers (
+                    card CHAR(64) CHARACTER SET ascii NOT NULL PRIMARY KEY,
+                    employee_id INT NOT NULL, code VARCHAR(50) NOT NULL DEFAULT '', name VARCHAR(150) NOT NULL DEFAULT '',
+                    department VARCHAR(150) NULL, weekly_limit BIGINT NOT NULL,
+                    checked_at DATETIME NOT NULL, synced_at DATETIME NULL, KEY (employee_id)
+                  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+      return $fn(db());
+    }
+  } catch (Throwable $e) { error_log('ZAS saved workers: ' . $e->getMessage()); return null; }
+}
+
+/** The saved worker for this card, if ZAS said yes within the last $age seconds. */
+function zas_saved_get(string $fp, int $age): ?array {
+  return zas_saved_try(function (PDO $d) use ($fp, $age) {
+    $st = $d->prepare('SELECT employee_id, code, name, department, weekly_limit FROM zas_workers
+                        WHERE card = ? AND checked_at >= NOW() - INTERVAL ' . $age . ' SECOND');
+    $st->execute([zas_saved_key($fp)]);
+    return $st->fetch() ?: null;
+  });
+}
+
+function zas_saved_put(PDO $d, string $fp, array $emp, ?string $synced = null): int {
+  $limit = isset($emp['weekly_limit']) ? (int)$emp['weekly_limit'] : ZAS_DEFAULT_WEEKLY_LIMIT;
+  static $st = null;
+  $st ??= $d->prepare('INSERT INTO zas_workers (card, employee_id, code, name, department, weekly_limit, checked_at, synced_at)
+                       VALUES (?,?,?,?,?,?,NOW(),?)
+                       ON DUPLICATE KEY UPDATE employee_id=VALUES(employee_id), code=VALUES(code), name=VALUES(name),
+                         department=VALUES(department), weekly_limit=VALUES(weekly_limit), checked_at=VALUES(checked_at),
+                         synced_at=COALESCE(VALUES(synced_at), synced_at)');
+  $st->execute([zas_saved_key($fp), (int)$emp['employee_id'], mb_substr((string)($emp['code'] ?? ''), 0, 50),
+                mb_substr((string)($emp['name'] ?? ''), 0, 150), isset($emp['department']) ? mb_substr((string)$emp['department'], 0, 150) : null,
+                $limit, $synced]);
+  return $st->rowCount();                 // 1 = new, otherwise already known
+}
+
+/**
+ * Who holds this card? From the saved copy if ZAS said yes within $age seconds,
+ * otherwise from ZAS itself, and the answer is saved either way: a yes is kept,
+ * a clear no takes the card out so it cannot open the screen again.
+ * @return array{emp:?array,msg:string,net:bool}
+ */
+function zas_worker(string $fp, int $age): array {
+  if ($emp = zas_saved_get($fp, $age)) return ['emp' => $emp, 'msg' => '', 'net' => false];
+  $r   = zas_card_check($fp);
+  $msg = zas_card_message($r);
+  if ($msg !== '') {
+    $clear = $r['http'] === 200 && is_array($r['body']) && isset($r['body']['allowed']) && $r['body']['allowed'] === false;
+    if ($clear) zas_saved_try(fn(PDO $d) => $d->prepare('DELETE FROM zas_workers WHERE card = ?')->execute([zas_saved_key($fp)]));
+    return ['emp' => null, 'msg' => $msg, 'net' => !$clear];
+  }
+  $emp = $r['body'];
+  if ((int)($emp['employee_id'] ?? 0) <= 0) {
+    error_log('ZAS card check: allowed with no employee_id');
+    return ['emp' => null, 'msg' => 'ZAS answered unexpectedly — try again', 'net' => true];
+  }
+  $emp['weekly_limit'] = isset($emp['weekly_limit']) ? (int)$emp['weekly_limit'] : ZAS_DEFAULT_WEEKLY_LIMIT;
+  zas_saved_try(fn(PDO $d) => zas_saved_put($d, $fp, $emp));
+  return ['emp' => $emp, 'msg' => '', 'net' => false];
+}
+
+/** When the whole list last came from ZAS, or null. */
+function zas_synced_at(): ?string {
+  return zas_saved_try(fn(PDO $d) => $d->query('SELECT MAX(synced_at) FROM zas_workers')->fetchColumn() ?: null);
+}
+
+/**
+ * Bring the whole list of canteen workers from ZAS: new people, changed names and
+ * limits, and anybody no longer allowed taken out. The address is the card check's
+ * own with "workers" at the end, so config.php needs no new line. Until ZAS has
+ * that address this says so, and each worker is still saved at their first tap.
+ * @return array{ok:bool,total?:int,new?:int,gone?:int,at?:string,error?:string,missing?:bool}
+ */
+function zas_sync_workers(): array {
+  $url = defined('ZAS_WORKERS_URL') ? ZAS_WORKERS_URL
+       : (defined('ZAS_CARD_URL') ? str_replace('/canteen/card-check', '/canteen/workers', ZAS_CARD_URL, $n) : '');
+  if ($url === '' || (!defined('ZAS_WORKERS_URL') && !$n) || !defined('ZAS_CARD_KEY') || ZAS_CARD_KEY === '' || !function_exists('curl_init'))
+    return ['ok' => false, 'error' => 'The worker list is not set up on this server'];
+
+  $lock = @fopen(zas_face_dir() . '/.sync.lock', 'c');         // one at a time, whichever screen asks
+  if ($lock && !@flock($lock, LOCK_EX | LOCK_NB)) return ['ok' => false, 'error' => 'A sync is already running'];
+
+  $ch = curl_init($url);
+  curl_setopt_array($ch, [CURLOPT_POST => true, CURLOPT_POSTFIELDS => '{}', CURLOPT_RETURNTRANSFER => true,
+    CURLOPT_HTTPHEADER => ['Content-Type: application/json', 'Accept: application/json', 'X-Link-Key: ' . ZAS_CARD_KEY],
+    CURLOPT_CONNECTTIMEOUT => 3, CURLOPT_TIMEOUT => 15]);
+  $raw = curl_exec($ch); $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE); curl_close($ch);
+  if ($raw === false) return ['ok' => false, 'error' => 'Could not reach ZAS. Try again'];
+  if ($code === 404)  return ['ok' => false, 'missing' => true, 'error' => 'ZAS does not give a worker list yet. Cards still work'];
+  $j = json_decode((string)$raw, true);
+  if ($code !== 200 || !is_array($j) || empty($j['ok']) || !is_array($j['workers'] ?? null)) {
+    error_log('ZAS worker list: HTTP ' . $code);
+    return ['ok' => false, 'error' => 'ZAS did not send the worker list. Try again'];
+  }
+  $list = array_filter($j['workers'], fn($w) => is_array($w) && (int)($w['employee_id'] ?? 0) > 0
+                                              && preg_match('/^[0-9a-f]{64}$/', (string)($w['card'] ?? '')));
+  // An empty or damaged list must never wipe a good one.
+  if (!$list || count($list) !== count($j['workers'])) return ['ok' => false, 'error' => 'ZAS sent a list that could not be used. Nothing was changed'];
+
+  zas_synced_at();                                             // makes the table if this is the first time
+  $out = zas_saved_try(function (PDO $d) use ($list) {
+    $d->beginTransaction();
+    try {
+      $at = $d->query('SELECT NOW()')->fetchColumn(); $new = 0;
+      foreach ($list as $w) if (zas_saved_put($d, $w['card'], $w, $at) === 1) $new++;
+      $del = $d->prepare('DELETE FROM zas_workers WHERE synced_at IS NULL OR synced_at < ?');
+      $del->execute([$at]);
+      $d->commit();
+      return ['ok' => true, 'total' => count($list), 'new' => $new, 'gone' => $del->rowCount(), 'at' => $at];
+    } catch (Throwable $e) { if ($d->inTransaction()) $d->rollBack(); throw $e; }
+  });
+  return $out ?? ['ok' => false, 'error' => 'The worker list could not be saved'];
+}
+
+// ---------------------------------------------------------------------------
 //  Turn a card check into one message for the counter screen. The reasons are
 //  exactly the ones ZAS documents; anything else is reported as a link fault
 //  rather than guessed at, so a cashier is never told "card not registered"

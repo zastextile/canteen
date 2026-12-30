@@ -64,6 +64,13 @@ later, but it means re-uploading `api.php`, so it was left out for now.
 
 ## Deviations from the ZAS brief, and why
 
+* **A card opens from a saved copy** (owner, 30 Dec 2026). A card ZAS has said yes
+  to in the last week opens the screen at once from `zas_workers`, a table the
+  counter makes by itself, and ZAS is asked in the background. An order still
+  needs a yes from ZAS less than two minutes old, so the saved copy never sells
+  anything. The table holds the fingerprint locked with the link key, not the
+  fingerprint itself. `ZAS_WORKERS_ROUTE.md` is the optional ZAS address that
+  lets "Sync workers" bring the whole list.
 * **Amounts are stored as `DECIMAL(10,2)` rupees, not `BIGINT` paisa.** Changing
   the existing columns would mean touching every screen and report. They are
   converted to exact whole paisa at the link, with no float arithmetic in
