@@ -106,7 +106,17 @@ case 'kiosk_menu': {
                              GROUP BY oi.menu_item_id") as $r) $out[(string)(int)$r['id']] = (float)$r['n'];
       return $out;
     }) ?: [];
-    foreach ($rows as &$r) $r['sold'] = (float)($sold[(string)$r['id']] ?? 0);
+    // "Most selling" is earned: one of the ten best of the whole Standard menu,
+    // finished dishes counted too, and at least 20 pieces in the four weeks. Without
+    // that, a slow dish moved up whenever the real best sellers were finished.
+    $all = array_flip(array_map('strval', db()->query("SELECT id FROM menu_items WHERE status = 'active' AND menu_group = 'standard'")->fetchAll(PDO::FETCH_COLUMN)));
+    $top = array_filter(array_intersect_key($sold, $all), fn($n) => $n >= 20);
+    arsort($top);
+    $top = array_slice($top, 0, 10, true);
+    foreach ($rows as &$r) {
+      $r['sold'] = (float)($sold[(string)$r['id']] ?? 0);
+      $r['top']  = isset($top[(string)$r['id']]);
+    }
     unset($r);
     usort($rows, fn($x, $y) => ($y['sold'] <=> $x['sold']) ?: strcasecmp($x['name'], $y['name']));
   }

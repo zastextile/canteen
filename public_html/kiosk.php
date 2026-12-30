@@ -586,9 +586,9 @@ function paintDishes() {
     top.forEach(function (m) { used[m.id] = '❤️ Favourite' });
     var fav = top.length;
     rows.forEach(function (m) {
-      if (top.length < TOPN && !used[m.id] && +m.sold > 0) { used[m.id] = '🔥 Most selling'; top.push(m) }
+      if (top.length < TOPN && !used[m.id] && m.top) { used[m.id] = '🔥 Most selling'; top.push(m) }
     });
-    sec(fav ? '❤️ Your favourites and most selling' : '🔥 Most selling', fav ? 'آپ کی پسند' : 'سب سے زیادہ پسند', top);
+    sec(!fav ? '🔥 Most selling' : top.length > fav ? '❤️ Your favourites and most selling' : '❤️ Your favourites', fav ? 'آپ کی پسند' : 'سب سے زیادہ پسند', top);
     sec(top.length ? 'More dishes' : 'Menu', top.length ? 'مزید کھانے' : '', rows.filter(function (m) { return !used[m.id] }));
   }
   box.innerHTML = h;

@@ -66,9 +66,10 @@ window.ono = function (o, size) {
 window.SS = (function () {
   var pick = { c: '', t: '' }, q = '';          // c = category, t = menu type
   var T = { standard: 'Standard', special: '⭐ Special', executive: '👑 Executive' };
-  var G = [['Finished, fast moving first', '#FF8080'], ['In stock, fast moving first', '#3DD68C'], ['Finished, not sold in 4 weeks', '#8A93A6']];
+  var FAST = 20;                                // pieces in four weeks that make a dish fast moving
+  var G = [['Finished, fast moving (' + FAST + ' or more sold in 4 weeks)', '#FF8080'], ['In stock, best selling first', '#3DD68C'], ['Finished, slow (less than ' + FAST + ' sold in 4 weeks)', '#8A93A6']];
   function e(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return '&#' + c.charCodeAt(0) + ';'; }); }
-  function grp(r) { return +r.qty > 0 ? 1 : +r.sold > 0 ? 0 : 2; }
+  function grp(r) { return +r.qty > 0 ? 1 : +r.sold >= FAST ? 0 : 2; }
   var last;
   function apply() {
     var seen = {}, any = false, n = {}, z = {};
@@ -93,6 +94,7 @@ window.SS = (function () {
   return {
     bar: function (rows) {
       last = null;
+      rows.sort(function (a, b) { return grp(a) - grp(b); });      // best seller first inside each group, as they came
       var cs = {}, ts = {};
       rows.forEach(function (r) { cs[r.category || 'Other'] = 1; ts[r.menu_group || 'standard'] = 1; });
       if (!cs[pick.c]) pick.c = '';
