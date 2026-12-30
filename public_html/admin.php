@@ -7,11 +7,15 @@ $me = page_guard('admin');
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ZAS Canteen — Admin</title>
-<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Noto+Naskh+Arabic:wght@400;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Noto+Naskh+Arabic:wght@400;700&family=Noto+Nastaliq+Urdu:wght@400;700&display=swap" rel="stylesheet">
 <style>
 *{box-sizing:border-box;margin:0}
 body{background:#06080F;color:#EDF1F8;font-family:'Space Grotesk',sans-serif;display:flex;min-height:100vh}
 .urdu{font-family:'Noto Naskh Arabic',serif}
+/* Urdu dish names. Nastaliq hangs far below its line, so it needs the height. */
+.nast{font-family:'Noto Nastaliq Urdu','Jameel Noori Nastaleeq','Urdu Typesetting','Noto Naskh Arabic',serif;line-height:2.1}
+bdi.nast{display:inline-block}
+input.nast{text-align:right;font-size:17px;padding-top:2px;padding-bottom:8px}
 aside{width:230px;flex:none;background:#0B0F1A;border-right:1px solid rgba(255,255,255,.07);padding:20px 12px;display:flex;flex-direction:column;gap:2px;position:sticky;top:0;height:100vh;overflow-y:auto}
 .logo{display:flex;align-items:center;gap:10px;padding:6px 10px 18px}
 .logo b{width:36px;height:36px;border-radius:10px;background:linear-gradient(135deg,#FFB020,#F07818);display:grid;place-items:center;color:#1A1205;font-size:15px}
@@ -262,7 +266,7 @@ async function menu(){
     var p=ph[String(m.id)];
     h+='<tr><td>'+(p?'<img src="'+p.url+'?v='+Date.now()+'" alt="" style="width:44px;height:55px;object-fit:cover;border-radius:8px;display:block">'
       :'<div style="width:44px;height:55px;border-radius:8px;border:1px dashed rgba(255,255,255,.2);display:grid;place-items:center;font-size:20px">'+(m.emoji||'🍽')+'</div>')+'</td>'+
-      '<td>'+(m.emoji||'')+' '+esc(m.name)+(m.name_urdu?' <span class="urdu" style="color:#8A93A6">'+esc(m.name_urdu)+'</span>':'')+
+      '<td>'+(m.emoji||'')+' '+esc(m.name)+(m.name_urdu?' <bdi class="nast" lang="ur" dir="rtl" style="color:#8A93A6">'+esc(m.name_urdu)+'</bdi>':'')+
       (p?'<div style="font-size:11px;color:#3DD68C">photo '+p.kb+' KB</div>':'')+'</td>'+
       '<td>'+esc(m.category)+'</td><td>'+fmt(m.price)+'</td><td>'+(GB[m.menu_group||'standard']||'Standard')+'</td>'+
       '<td>'+(+m.is_active?'<span class="pill p-delivered">Active</span>':'<span class="pill p-cancelled">Disabled</span>')+'</td>'+
@@ -326,7 +330,7 @@ window.mForm=function(i){
   var m=i==null?{}:CACHE.m[i];
   openDlg('<h3>'+(m.id?'Edit':'New')+' Menu Item</h3>'+
     '<div class="row"><label>Name</label><input id="fn" value="'+esc(m.name||'')+'"></div>'+
-    '<div class="row"><label>Name (Urdu)</label><input id="fnu" class="urdu" dir="rtl" value="'+esc(m.name_urdu||'')+'"></div>'+
+    '<div class="row"><label>Name (Urdu)</label><input id="fnu" class="nast" lang="ur" dir="rtl" maxlength="150" value="'+esc(m.name_urdu||'')+'"></div>'+
     '<div class="row"><label>Category</label><input id="fc" value="'+esc(m.category||'')+'"></div>'+
     '<div class="row"><label>Price (PKR)</label><input id="fpr" type="number" step="0.01" value="'+(m.price||'')+'"></div>'+
     '<div class="row"><label>Emoji</label><input id="fe" value="'+esc(m.emoji||'')+'"></div>'+

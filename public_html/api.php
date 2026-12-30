@@ -31,6 +31,23 @@ function manager_topup_ids(): array {
   catch (PDOException $e) { if ($e->getCode() === '42S02') return []; throw $e; }
 }
 
+// The Urdu name of a dish: menu_items.name_urdu. The form always had the field, but
+// the table had no column for it, so it was never kept. The column is added the first
+// time a dish is saved; until then every menu reads as before, with no Urdu name.
+function menu_rows(string $sql, array $args = []): array {
+  try { $st = db()->prepare($sql); $st->execute($args); }
+  catch (PDOException $e) {
+    if ($e->getCode() !== '42S22') throw $e;                       // 42S22 = no such column
+    $st = db()->prepare(str_replace('m.name_urdu', 'NULL AS name_urdu', $sql)); $st->execute($args);
+  }
+  return $st->fetchAll();
+}
+function menu_urdu_column(): void {
+  if (db()->query("SHOW COLUMNS FROM menu_items LIKE 'name_urdu'")->fetch()) return;
+  db()->exec('SET SESSION lock_wait_timeout = 5');                 // never hold the menu up
+  db()->exec('ALTER TABLE menu_items ADD COLUMN IF NOT EXISTS name_urdu VARCHAR(150) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NULL DEFAULT NULL');
+}
+
 switch ($a) {
 
 // ---------- Auth ----------
@@ -216,9 +233,9 @@ case 'item_delete': {
 case 'menu_list': {
   require_role('admin','accounts');
   $rows = cache_remember('menulist:v' . cache_version('menu'), 20, function () {
-    return db()->query("SELECT m.id,m.name,NULL AS name_urdu,m.category,m.price,m.menu_group,c.icon AS emoji,(m.status='active') AS is_active
+    return menu_rows("SELECT m.id,m.name,m.name_urdu,m.category,m.price,m.menu_group,c.icon AS emoji,(m.status='active') AS is_active
                        FROM menu_items m LEFT JOIN categories c ON c.name=m.category
-                       ORDER BY m.category,m.name")->fetchAll();
+                       ORDER BY m.category,m.name");
   });
   json_out(['ok'=>true,'rows'=>$rows]);
 }
@@ -230,8 +247,21 @@ case 'menu_save': {
   $grp = $b['menu_group'] ?? 'standard';
   if (!in_array($grp,['standard','special','executive'],true)) $grp='standard';
   if ($name===''||$cat===''||$price<=0) fail('Name, category and price required');
+  // Only when the form sent it, so nothing else that saves a dish can empty it.
+  $hasUr = array_key_exists('name_urdu', $b);
+  $urdu  = (string)preg_replace('/^[\s\p{Z}\x{200E}\x{200F}]+|[\s\p{Z}\x{200E}\x{200F}]+$/u', '', (string)($b['name_urdu'] ?? ''));
+  if (mb_strlen($urdu) > 150) fail('Urdu name is too long (150 letters at most)');
+  if ($hasUr) {
+    try { menu_urdu_column(); }
+    catch (Throwable $ex) {
+      error_log('menu name_urdu column: ' . $ex->getMessage());
+      if ($urdu !== '') fail('The Urdu name could not be saved. Nothing was changed, try again', 500);
+      $hasUr = false;
+    }
+  }
   if ($id) db()->prepare('UPDATE menu_items SET name=?,category=?,price=?,status=?,menu_group=? WHERE id=?')->execute([$name,$cat,$price,$status,$grp,$id]);
   else { db()->prepare('INSERT INTO menu_items (name,category,price,status,menu_group) VALUES (?,?,?,?,?)')->execute([$name,$cat,$price,$status,$grp]); $id=(int)db()->lastInsertId(); }
+  if ($hasUr) db()->prepare('UPDATE menu_items SET name_urdu=? WHERE id=?')->execute([$urdu === '' ? null : $urdu, $id]);
   audit((int)$me['id'],$me['name'],'Save menu item','menu_items',$id,null);
   cache_bump('menu'); // name/price/status/group feeds both menu_list AND customer_menu
   json_out(['ok'=>true,'id'=>$id]);
@@ -565,15 +595,13 @@ case 'customer_menu': {
   // complimentary allocations below are NOT, those stay live every request.
   $cacheKey = "cmenu:v" . cache_version('menu') . '.' . cache_version('inventory') . ":$sk:" . implode(',', $acc);
   $rows = cache_remember($cacheKey, 15, function () use ($sk, $groups) {
-    $st = db()->prepare("SELECT m.id,m.name,NULL AS name_urdu,m.category,m.price,m.menu_group,c.icon AS emoji,
+    return menu_rows("SELECT m.id,m.name,m.name_urdu,m.category,m.price,m.menu_group,c.icon AS emoji,
                          COALESCE(i.quantity,0) stock
                          FROM menu_items m LEFT JOIN categories c ON c.name=m.category
                          LEFT JOIN inventory i ON i.menu_item_id=m.id AND i.kitchen_id=?
-                         WHERE m.status='active' AND m.menu_group IN ($groups) ORDER BY m.category,m.name");
-    $st->execute([$sk]);
-    return $st->fetchAll();
+                         WHERE m.status='active' AND m.menu_group IN ($groups) ORDER BY m.category,m.name", [$sk]);
   });
-  $cs = db()->prepare("SELECT ca.menu_item_id, m.name, m.price, m.menu_group, ci.icon AS emoji, COALESCE(i.quantity,0) AS stock,
+  $comps = menu_rows("SELECT ca.menu_item_id, m.name, m.name_urdu, m.price, m.menu_group, ci.icon AS emoji, COALESCE(i.quantity,0) AS stock,
                        ca.qty_allowed,
                        CASE WHEN ca.repeat_daily=1 AND (ca.used_on IS NULL OR ca.used_on < CURDATE()) THEN 0 ELSE ca.qty_used END AS qty_used,
                        ca.qty_allowed - (CASE WHEN ca.repeat_daily=1 AND (ca.used_on IS NULL OR ca.used_on < CURDATE()) THEN 0 ELSE ca.qty_used END) AS remaining,
@@ -586,9 +614,8 @@ case 'customer_menu': {
                        AND (ca.expiry_date IS NULL OR ca.expiry_date >= CURDATE())
                        AND (ca.days_of_week IS NULL OR FIND_IN_SET(?, ca.days_of_week))
                        AND (ca.time_from IS NULL OR ? BETWEEN ca.time_from AND ca.time_to)
-                       HAVING remaining > 0");
-  $cs->execute([$sk, (int)$u['id'], date('N'), date('H:i:s')]);
-  json_out(['ok'=>true,'rows'=>$rows,'comps'=>$cs->fetchAll(),'balance'=>wallet_balance((int)$u['id']),'kitchen_id'=>$sk]);
+                       HAVING remaining > 0", [$sk, (int)$u['id'], date('N'), date('H:i:s')]);
+  json_out(['ok'=>true,'rows'=>$rows,'comps'=>$comps,'balance'=>wallet_balance((int)$u['id']),'kitchen_id'=>$sk]);
 }
 case 'place_order': {
   $u = require_role('customer');

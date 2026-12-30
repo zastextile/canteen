@@ -9,7 +9,7 @@ $me = page_guard('customer');
 <title>ZAS Canteen</title>
 <meta name="theme-color" content="#06080F">
 <link rel="manifest" href="manifest.json">
-<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Noto+Naskh+Arabic:wght@400;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Noto+Naskh+Arabic:wght@400;700&family=Noto+Nastaliq+Urdu:wght@400;700&display=swap" rel="stylesheet">
 <style>
 *{box-sizing:border-box;margin:0}
 body{background:#06080F;color:#EDF1F8;font-family:'Space Grotesk',sans-serif;min-height:100vh;padding-bottom:86px;overflow-x:hidden}
@@ -36,6 +36,8 @@ h1{font-size:20px}
 .mi.free .ph{border-color:rgba(61,214,140,.35)}
 .mi .nm{font-weight:700;margin-top:6px;font-size:15px}
 .mi .ur{color:#8A93A6;font-size:15px}
+/* Urdu dish names. Nastaliq hangs far below its line, so it needs the height. */
+.mi .ur{font-family:'Noto Nastaliq Urdu','Jameel Noori Nastaleeq','Urdu Typesetting','Noto Naskh Arabic',serif;line-height:2.1;overflow-wrap:anywhere}
 .mi .pr{color:#FFB020;font-weight:700;margin-top:4px}
 .mi .low{color:#FF5C5C;font-size:12px;font-weight:700;margin-top:2px}
 .mi button{width:100%;margin-top:10px;padding:11px;border:none;border-radius:12px;background:rgba(255,176,32,.15);color:#FFB020;font-weight:700;font-family:inherit;font-size:14px;cursor:pointer;min-height:44px;transition:transform .12s,background .15s}
@@ -119,7 +121,7 @@ function dishArt(m){var p=PHOTOS[String(m.id)];
 function compFor(id){return COMPS.find(function(c){return +c.menu_item_id===+id})}
 // resolve item details: paid items come from the access-filtered MENU; a complimentary item
 // allocated OUTSIDE the customer's access tiers isn't in MENU, so fall back to its comp row.
-function citem(id){var m=MENU.find(function(x){return+x.id===+id});if(m)return m;var c=compFor(id);return c?{id:+c.menu_item_id,name:c.name,emoji:c.emoji||'🍽',price:+c.price,stock:+c.stock,menu_group:c.menu_group}:null}
+function citem(id){var m=MENU.find(function(x){return+x.id===+id});if(m)return m;var c=compFor(id);return c?{id:+c.menu_item_id,name:c.name,name_urdu:c.name_urdu,emoji:c.emoji||'🍽',price:+c.price,stock:+c.stock,menu_group:c.menu_group}:null}
 
 async function home(){
   V.innerHTML='<div class="skel" style="margin:14px 16px"></div>';
@@ -145,7 +147,7 @@ async function menuTab(){
       if(c.time_to)hints.push('until '+c.time_to.slice(0,5));
       if(c.expiry_date)hints.push('till '+c.expiry_date);
       h+='<div class="mi free'+(out?' out':'')+'">'+dishArt(m)+
-        '<div class="nm">'+esc(m.name)+'</div><div class="freetag">FREE · '+left+' left'+(+c.repeat_daily?' today':'')+'</div>'+
+        '<div class="nm">'+esc(m.name)+'</div><div class="ur" lang="ur" dir="rtl">'+esc(m.name_urdu||'')+'</div><div class="freetag">FREE · '+left+' left'+(+c.repeat_daily?' today':'')+'</div>'+
         (hints.length?'<div style="font-size:11px;color:#8A93A6;margin-top:3px">'+hints.join(' · ')+'</div>':'')+
         (out?'<div class="low">Out of Stock</div>':'')+
         '<button '+(out?'disabled':'')+' onclick="addComp('+m.id+')">'+(out?'Out of Stock':'+ Add Free')+'</button></div>';
@@ -165,7 +167,7 @@ async function menuTab(){
   }).forEach(function(m){
     var out=+m.stock<=0;
     h+='<div class="mi'+(out?' out':'')+'" data-tilt>'+dishArt(m)+
-      '<div class="nm">'+esc(m.name)+'</div><div class="ur urdu">'+esc(m.name_urdu||'')+'</div>'+
+      '<div class="nm">'+esc(m.name)+'</div><div class="ur" lang="ur" dir="rtl">'+esc(m.name_urdu||'')+'</div>'+
       '<div class="pr">'+fmt(m.price)+'</div>'+
       (m.menu_group==='special'?'<div style="font-size:11px;color:#FFB020;margin-top:2px">⭐ Special</div>':(m.menu_group==='executive'?'<div style="font-size:11px;color:#FFB020;margin-top:2px">👑 Executive</div>':''))+
       (out?'<div class="low">Out of Stock</div>':(+m.stock<=10?'<div class="low">Only '+m.stock+' left</div>':''))+
